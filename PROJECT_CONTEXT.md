@@ -49,7 +49,7 @@ This file is the project context: decisions already made, constraints, and open 
 - **Never** put a logged-in browser session cookie into a script, and never create extra accounts. Both break Reddit's terms.
 - Reddit only exposes a net `score` for comments. Separate up/down counts are not available (`downs` is always 0). Use `score` + `controversiality`.
 
-### Data source: Arctic Shift (PENDING INSTRUCTOR APPROVAL)
+### Data source: Arctic Shift (APPROVED by instructor, Dec 2026)
 - Community-run Reddit archive: `https://arctic-shift.photon-reddit.com` (docs: github.com/ArthurHeitmann/arctic_shift). No key, no login.
 - Useful endpoints (**verify parameter names against the docs before relying on them**):
   - `/api/posts/search` — subreddit, title, after/before, limit, fields
@@ -230,7 +230,7 @@ tests/                 unit + smoke tests; tests/fixtures/ holds small recorded 
 - Version prompts (`PROMPT_VERSION`) and pin model revisions so results stay comparable.
 
 ## Open questions
-1. Has the instructor approved Arctic Shift as a data source?
+1. ~~Has the instructor approved Arctic Shift as a data source?~~ Yes.
 2. Project due date. This decides scope: full season backfill vs. a fixed start date.
 3. Daily portal limit: 150 or 250, counted in requests or tokens? (Only matters for evaluation and the hybrid option.)
 4. Does the HF ABSA model hold up on r/nba slang and sarcasm? Answered by the evaluation step.

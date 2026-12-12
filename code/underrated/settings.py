@@ -36,6 +36,7 @@ BBREF_ADVANCED_URL = (
 BBREF_DELAY_SECONDS = 4.0   # Sports Reference blocks more than 20 requests/minute
 
 NBA_API_DELAY_SECONDS = 1.0
+NBA_API_TIMEOUT = 60        # stats.nba.com is slow; nba_api's default is 30s
 
 # A generic client name: no personal details in requests to outside services.
 USER_AGENT = "whos-underrated-class-project/0.1"
@@ -64,6 +65,11 @@ def get_api_key() -> str:
             "repository containing one line: CENT_API_KEY=your-key-here"
         )
     return key
+
+
+def season_end_year(season: str) -> int:
+    """'2026-27' -> 2027, the year Basketball-Reference names the season by."""
+    return int(season[:4]) + 1
 
 
 def cache_path(*parts: str) -> str:
