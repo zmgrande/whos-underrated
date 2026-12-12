@@ -1,20 +1,21 @@
-"""Unit tests — each function on small inputs you can check by hand.
+"""Unit tests — each function on small inputs you can check by hand."""
 
-Write tests like these for the functions in your project.
-"""
+import os
 
-from project import shout, word_count
+import pandas as pd
 
-
-def test_word_count():
-    assert word_count("one two three") == 3
-    assert word_count("  extra   spaces  ") == 2
+from underrated import settings
 
 
-def test_word_count_empty():
-    assert word_count("") == 0
+def test_cache_path_is_inside_cache_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "CACHE_DIR", str(tmp_path))
+    path = settings.cache_path("arctic", "tree_abc.json")
+    assert path == os.path.join(str(tmp_path), "arctic", "tree_abc.json")
+    assert os.path.isdir(os.path.join(str(tmp_path), "arctic"))
 
 
-def test_shout():
-    assert shout("hello") == "HELLO!"
-    assert shout("  trim me ") == "TRIM ME!"
+def test_team_aliases_cover_30_teams():
+    aliases = pd.read_csv(settings.TEAM_ALIASES_FILE)
+    assert aliases["team_id"].nunique() == 30
+    assert aliases["abbr"].nunique() == 30
+    assert not aliases["alias"].duplicated().any()

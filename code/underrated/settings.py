@@ -1,0 +1,83 @@
+"""
+settings.py — where things live, and how to reach each data source.
+
+Everything the rest of the package needs to *find*: folders, URLs, polite delays,
+model names, and the portal API key. No other module hardcodes a path or a URL.
+"""
+
+import os
+
+from dotenv import load_dotenv
+
+# --- Folders ----------------------------------------------------------------------
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DATA_DIR = os.path.join(REPO_ROOT, "data")
+CACHE_DIR = os.path.join(REPO_ROOT, "cache")
+OUTPUT_DIR = os.path.join(REPO_ROOT, "output")
+
+TEAM_ALIASES_FILE = os.path.join(DATA_DIR, "team_aliases.csv")
+NICKNAMES_FILE = os.path.join(DATA_DIR, "nicknames.csv")
+LABELS_FILE = os.path.join(DATA_DIR, "labels.csv")
+
+# --- Season -----------------------------------------------------------------------
+SEASON = "2026-27"          # nba_api format
+BBREF_SEASON_YEAR = 2027    # Basketball-Reference names a season by its end year
+TOP_N_PLAYERS_PER_TEAM = 8
+MIN_MINUTES = 200           # season minutes before a player's rate stats count
+MATURITY_HOURS = 36         # wait this long after a thread before fetching comments
+
+# --- Data sources -----------------------------------------------------------------
+ARCTIC_BASE_URL = "https://arctic-shift.photon-reddit.com"
+ARCTIC_DELAY_SECONDS = 1.0
+
+BBREF_ADVANCED_URL = (
+    "https://www.basketball-reference.com/leagues/NBA_{year}_advanced.html"
+)
+BBREF_DELAY_SECONDS = 4.0   # Sports Reference blocks more than 20 requests/minute
+
+NBA_API_DELAY_SECONDS = 1.0
+
+# A generic client name: no personal details in requests to outside services.
+USER_AGENT = "whos-underrated-class-project/0.1"
+
+# --- Course portal (evaluation baseline only) -------------------------------------
+PORTAL_BASE_URL = os.environ.get("CENT_API_BASE", "https://portal.app.cent-su.org")
+LLM_MODEL = "gpt-6-luna"
+LLM_REASONING_EFFORT = "low"
+PROMPT_VERSION = "v1"
+
+# --- Sentiment models (Hugging Face, run locally) ---------------------------------
+SENTIMENT_MODEL = "yangheng/deberta-v3-base-absa-v1.1"
+IRONY_MODEL = "cardiffnlp/twitter-roberta-base-irony"
+# Pin these to a commit hash after the first download, so results stay comparable.
+SENTIMENT_MODEL_REVISION = "main"
+IRONY_MODEL_REVISION = "main"
+
+
+def get_api_key() -> str:
+    """The portal API key, from the CENT_API_KEY environment variable or `.env`."""
+    load_dotenv(os.path.join(REPO_ROOT, ".env"))
+    key = os.environ.get("CENT_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError(
+            "No API key found. Create a file named .env at the root of the "
+            "repository containing one line: CENT_API_KEY=your-key-here"
+        )
+    return key
+
+
+def cache_path(*parts: str) -> str:
+    """A file path inside cache/, creating its folder if needed.
+
+        cache_path("arctic", "tree_1yeqobd.json")
+        -> ".../cache/arctic/tree_1yeqobd.json"
+    """
+    path = os.path.join(CACHE_DIR, *parts)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
+def output_path(table: str) -> str:
+    """Where a pipeline table is saved: output/<table>.parquet."""
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    return os.path.join(OUTPUT_DIR, f"{table}.parquet")

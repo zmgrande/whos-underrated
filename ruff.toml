@@ -1,0 +1,13 @@
+# Code style — the same checks the course uses. From the repository root:
+#
+#     ruff check
+#
+# No output means the lint check passes.
+
+line-length = 88
+extend-exclude = ["tests", "experiments", "conftest.py", "IST 356"]
+
+[lint]
+select = ["E", "W", "F"]
+# Preview turns on pycodestyle's spacing and blank-line rules (E2xx / E3xx).
+preview = true

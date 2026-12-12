@@ -1,0 +1,7 @@
+# Streamlit settings. `streamlit run` reads this from the folder you run it in,
+# so run the dashboard from the repository root:  streamlit run code/dashboard.py
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

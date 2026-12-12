@@ -1,3 +1,13 @@
+# --- Project-specific ---------------------------------------------------------
+# Course materials (not my work) and raw Reddit data (contains usernames).
+IST 356/
+example_thread.json
+# Raw API responses and pipeline tables: rebuilt by the pipeline, never published.
+cache/*
+!cache/.gitkeep
+output/*
+!output/.gitkeep
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
