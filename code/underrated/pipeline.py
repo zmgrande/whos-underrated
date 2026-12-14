@@ -14,16 +14,30 @@ re-running on the same day is free, and the next day fetches a fresh snapshot.
     nba_api           ─team_records_step────▶ raw JSON ─▶ wins, losses
     Basketball-Ref    ─bbref_advanced_step──▶ raw HTML ─▶ per, ws, vorp
 
-Still to come:
-    schedule_step(season), threads_step(game_date), comments_step(post_id)
+    nba_api           ─game_log_step────────▶ raw JSON ─▶ games (date, teams, score)
+    Arctic Shift      ─posts_step(date)─────▶ raw JSON ─▶ that night's r/nba posts
+    Arctic Shift      ─tree_step(post_id)───▶ raw JSON ─▶ one thread's comments
+
+Reddit data is only cached once it is mature: Arctic Shift shows score and
+num_comments as 0/1 until it refreshes a post ~36h later, and a cached immature
+response would stay wrong forever. A past night's posts and comments don't change
+after that, so their cache files carry no date.
 """
 
 import json
 import os
-from datetime import date
+import time
+from datetime import date, datetime, timedelta, timezone
 
 from . import apicalls
-from .settings import cache_path, season_end_year
+from .settings import (
+    ARCTIC_PAGE_SIZE,
+    MATURITY_HOURS,
+    THREAD_WINDOW_HOURS,
+    THREAD_WINDOW_START_HOUR_UTC,
+    cache_path,
+    season_end_year,
+)
 
 # --- Caching helpers ---------------------------------------------------------------
 
@@ -52,6 +66,26 @@ def cached_text(cache_file: str, fetch) -> str:
 
 def today() -> str:
     return date.today().isoformat()
+
+
+def thread_window(game_date: str) -> tuple[int, int]:
+    """(after, before) in epoch seconds for one ET game date's post-game threads.
+
+    Arctic Shift works in UTC, but games are dated in US Eastern time: a 7pm ET
+    tip-off is midnight UTC the next day. So '2026-12-02' -> Dec 2 16:00 UTC to
+    Dec 3 16:00 UTC (noon ET to noon ET), which catches afternoon games, late West
+    Coast finishes, and threads posted the next morning.
+    """
+    day = datetime.fromisoformat(game_date).replace(tzinfo=timezone.utc)
+    start = day + timedelta(hours=THREAD_WINDOW_START_HOUR_UTC)
+    end = start + timedelta(hours=THREAD_WINDOW_HOURS)
+    return int(start.timestamp()), int(end.timestamp())
+
+
+def is_mature(window_end: int, now: float | None = None) -> bool:
+    """True once every thread in a window has had MATURITY_HOURS to settle."""
+    now = time.time() if now is None else now
+    return now >= window_end + MATURITY_HOURS * 3600
 
 
 # --- Extract steps -----------------------------------------------------------------
@@ -87,4 +121,45 @@ def bbref_advanced_step(season: str) -> str:
     return cached_text(
         cache_path("bbref", f"advanced_{year}_{today()}.html"),
         lambda: apicalls.bbref_advanced_html(year),
+    )
+
+
+def game_log_step(season: str) -> dict:
+    """Every game played so far (nba_api leaguegamelog), cached daily."""
+    return cached_json(
+        cache_path("nba", f"game_log_{season}_{today()}.json"),
+        lambda: apicalls.nba_game_log(season),
+    )
+
+
+def posts_step(game_date: str) -> dict | None:
+    """Every r/nba post in one game date's window, as {"data": [...]}, or None if
+    the window isn't mature yet.
+
+    A window holds a few hundred posts and a page is ARCTIC_PAGE_SIZE, so this pages through
+    oldest-first, starting each page after the last post's created_utc. A post
+    that lands on a page boundary can come back twice; the transform drops repeats.
+    """
+    after, before = thread_window(game_date)
+    if not is_mature(before):
+        return None
+
+    def fetch() -> dict:
+        rows, cursor = [], after
+        while True:
+            page = apicalls.arctic_posts_page("nba", cursor, before)["data"]
+            rows += page
+            if len(page) < ARCTIC_PAGE_SIZE:
+                return {"data": rows}
+            cursor = page[-1]["created_utc"]
+
+    return cached_json(cache_path("arctic", f"posts_{game_date}.json"), fetch)
+
+
+def tree_step(post_id: str) -> dict:
+    """One thread's full comment tree (Arctic Shift). Only call this for threads
+    from a mature window (posts_step returns None otherwise)."""
+    return cached_json(
+        cache_path("arctic", f"tree_{post_id}.json"),
+        lambda: apicalls.arctic_comment_tree(post_id),
     )

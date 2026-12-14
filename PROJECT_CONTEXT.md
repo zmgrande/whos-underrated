@@ -8,11 +8,17 @@ This file is the project context: decisions already made, constraints, and open 
 
 ## Goal
 
+> **Terminology (DECIDED):**
+> - **score** is a comment's Reddit net votes (upvotes − downvotes).
+> - **distribution** is the sentiment model's output for a (comment, player) pair: `p_neg, p_neu, p_pos`, summarized as `P(pos) − P(neg)` on −1..+1.
+>
+> Never call the sentiment output a "score".
+
 - **Input:** r/nba post-game thread (PGT) comments for the 2026-27 NBA season, ingested as games are played.
 - **Per player, track:**
   - **Popularity:** number of mentions.
-  - **Sentiment:** per-player score, continuous on **−1..+1** (`P(pos) − P(neg)` from the sentiment model). Its sign gives positive/negative; values near 0 are neutral.
-  - **Crowd agreement:** comment `score` (net upvotes) as a weight, how upvoted positive vs. negative comments about the player are, and the `controversiality` flag.
+  - **Sentiment:** per-player distribution, continuous on **−1..+1** (`P(pos) − P(neg)` from the sentiment model). Its sign gives positive/negative; values near 0 are neutral.
+  - **Crowd agreement:** comment `score` (net upvotes) as a weight, and how upvoted positive vs. negative comments about the player are. (`controversiality` was dropped: it's always 0 in Arctic Shift.)
 - **Compare against value (DECIDED):** season-level **PER, WS, VORP, and net rating**.
   - Current season: season-to-date values.
   - Previous seasons: full-season values.
@@ -51,12 +57,36 @@ This file is the project context: decisions already made, constraints, and open 
 
 ### Data source: Arctic Shift (APPROVED by instructor, Dec 2026)
 - Community-run Reddit archive: `https://arctic-shift.photon-reddit.com` (docs: github.com/ArthurHeitmann/arctic_shift). No key, no login.
-- Useful endpoints (**verify parameter names against the docs before relying on them**):
-  - `/api/posts/search` — subreddit, title, after/before, limit, fields
-  - `/api/comments/tree?link_id=<post_id>` — full comment tree for a post (up to ~25k comments, so one call per game)
-  - `/api/posts/ids`, `/api/comments/ids` — lookup by ID
-- Data is captured with a delay so scores settle (~36h per its docs), which suits our T+24–48h maturity window.
-- **Verify completeness:** compare the comment count from the tree with the post's `num_comments`. (`example_thread.json`, saved from Reddit's own endpoint, held only 200 of 483 comments behind "load more" stubs; the Arctic Shift response format will differ, so don't write the parser against that file.)
+- Endpoints (checked against the README and live calls, 2026-12-13):
+  - `GET /api/posts/search`: `subreddit`, `after`, `before`, `limit` (1–100 or `auto`), `sort` (`asc`/`desc`, by `created_utc`), `fields` (comma list), `query`, `title`, `link_flair_text`.
+  - `GET /api/comments/tree`: `link_id` (`t3_` prefix optional), `limit` (default 50, max 25000; use 9999 to get everything), `parent_id`, `start_breadth`/`start_depth`.
+  - `GET /api/posts/ids?ids=a,b,c`: up to 500 IDs. `/api/comments/ids` works the same way.
+  - Dates accept `YYYY-MM-DD`, ISO datetimes, epoch seconds or ms, or offsets like `2d`. All are UTC.
+  - Every response is `{"data": [...]}`, or `{"error": "..."}` on failure.
+- **Rate limits (the main constraint):**
+  - Budgets are dynamic and reset about every 60s. Headers `X-RateLimit-Reset` (seconds) and `X-RateLimit-Reset-At` (ms timestamp).
+  - When over budget, the API returns **HTTP 422 `{"error": "Timeout. Maybe slow down a bit"}`**, not a 429. Treat both 422 and 429 as "sleep `X-RateLimit-Reset` + 1 seconds, then retry".
+  - In practice the budget is about 2 search calls per minute. Tree and ID calls are cheap.
+  - `title=` and `link_flair_text=` filters on r/nba time out every time (r/nba is too active). `query=` sometimes works but costs a lot.
+- **Thread discovery method that works:**
+  - List every r/nba post in one game date's window (D 16:00 to D+1 16:00 UTC, see Thread discovery): `sort=asc`, `limit=50` (100-row pages hit the rate limit more often), `fields=id,title,link_flair_text,num_comments,score,created_utc`.
+  - Paginate by setting `after` to the last row's `created_utc` until a page has fewer than 100 rows. About 335 posts/day takes 4 calls.
+  - Filter locally on `link_flair_text == "Post Game Thread"`.
+- **Post-game thread realities (Dec 1–7 sample):**
+  - Several threads per game. Users race to post, and the losers get removed with `num_comments == 0`.
+  - Some games also get a "big game" or NBA Cup repost (e.g. Hawks–76ers had two threads, with 450 and 322 comments).
+  - Titles vary freely ("beat the brakes off", "eviscerate", "The Hospital Philadelphia 76ers", "depleted (18-5)"). Some even have wrong records or teams (a "Thunder (1-0) defeat Lakers (0-1)" thread in December).
+  - Rule: drop `num_comments == 0`. Per matched game, keep the thread with the most comments. Match on the two team names plus the score, not the records.
+- **Comment tree shape:**
+  - The same structure as Reddit's own JSON: `{"data": [{"kind": "t1", "data": {...}}]}`.
+  - Nested replies sit in `data.replies.data.children`. `replies` is `""` when a comment has no replies.
+  - With `limit=9999` there are **no `more` stubs**. A 450-comment thread came back as 455 comments in one call, so the parser from `example_thread.json` carries over (minus the "load more" handling).
+  - Useful fields: `id`, `parent_id` (`t3_` = top-level, `t1_` = reply), `depth`, `body`, `score` (negative values present, down to −97), `controversiality`, `created_utc`, `retrieved_on`, `author` (drop it).
+- **Data quality risks:**
+  - `controversiality` was **0 on all 455 comments**, including ones with large negative scores, so Arctic Shift may not refresh it. Don't rely on it. Use the sign and size of `score` instead, or check a few threads to confirm.
+  - `score`/`num_comments` are 0 or 1 until the archive refreshes (~36h). Only ingest threads older than `MATURITY_HOURS`, and check `retrieved_on - created_utc` if counts look low.
+- **Scraping reddit.com directly is not an option:** the `.json` endpoints return 403, and HTML scraping breaks Reddit's User Agreement. Arctic Shift returns the same JSON Reddit would, so there is nothing to gain from it.
+- **Verify completeness:** compare the comment count from the tree with the post's `num_comments`, and log big gaps.
 - **Caveats:** one-person project with no uptime guarantees. Its standing under Reddit's terms is a gray area, and live ingestion may stop when Reddit's API closes in March 2027.
   - Cache every raw response; never fetch the same thing twice.
   - Rate-limit politely, with a delay between calls.
@@ -76,15 +106,15 @@ This file is the project context: decisions already made, constraints, and open 
 
 Post URLs look like `/r/nba/comments/<post_id>/<slug>/`. Only `post_id` matters; the slug is decorative.
 
-1. Search Arctic Shift posts in r/nba with titles containing "Post Game Thread", in a window from game date to game date + 1 day, **in UTC** (late West Coast games end after midnight UTC).
-2. Regex-parse both team names from titles like `[Post Game Thread] The Washington Wizards (8-15) defeat the New York Knicks (12-11), 115-112, ...`. Map names to team IDs with `data/team_aliases.csv`.
-   - Before writing the regex, pull a week of real titles and look at all the variants: defeat/beat/fall to, OT notes, NBA Cup wording, etc.
-3. Match each thread to a game from `nba_api` by date and both teams (a pandas `merge`). The join key is the matched game, not the URL.
-4. Edge cases:
-   - Duplicate threads → keep the one with the most comments and log the rest.
-   - No thread → mark missing and retry the next run.
-   - Unparseable title → log for manual review; never drop silently.
-5. Save `game_id → post_id` in the `threads` table.
+Built in `code/games_threads.py` (transforms) plus `game_log_step` / `posts_step` / `tree_step` in `pipeline.py`:
+
+1. **Games:** one `nba_api` `LeagueGameLog` call per season (cached daily). It has two rows per game, and `MATCHUP` "PHI vs. DEN" means home, "DEN @ PHI" means away. `GAME_DATE` is in **US Eastern**.
+2. **Time window (DECIDED):** for ET game date D, list r/nba posts from **D 16:00 UTC to D+1 16:00 UTC (noon ET to noon ET)**, paginated, and keep `link_flair_text == "Post Game Thread"`. A plain UTC day is wrong: the "Dec 3 UTC" listing held the 11 Dec 2 ET games, because a 7pm ET tip-off is midnight UTC.
+3. **Maturity:** a window is fetched and cached only once `now ≥ window end + MATURITY_HOURS`, so ingestion runs about 2 days behind. Before that, `num_comments` is 0 and the duplicate rule below would drop every thread.
+4. **Team matching:** find aliases from `data/team_aliases.csv` as whole words, case-sensitive, longest first. The first two distinct teams form an order-free pair key, and threads join to that night's games on it. A team plays once a day, so the pair identifies the game.
+5. **Score check:** strip `(records)` from the title, read the final score, and compare it with nba_api's. This catches threads with the wrong teams or score.
+6. **Duplicates:** drop `num_comments == 0` (removed race losers). Per game, prefer `score_matches`, then the most comments. Log unmatched threads and games with no thread; never drop them silently.
+7. Save `game_id → post_id` in the `threads` table.
 
 The PGT body (`selftext`) also contains both teams' box scores (players, minutes, stats), which is a fallback for rosters if `nba_api` fails.
 
@@ -95,6 +125,11 @@ The PGT body (`selftext`) also contains both teams' box scores (players, minutes
 - Match each comment against **only the players in that game's box score**, using last names, full names, and `data/nicknames.csv` (SGA, Joker, Bron, Ant, Wemby, ...). This removes most ambiguity ("Jalen" is usually only one player in a given game).
 - Fixed league-wide nickname tables go stale: the example thread's title credits "AD" to **Washington**. Always resolve to NBA player IDs via the game roster.
 - Known misses: pronouns ("he") and unlisted nicknames. Report these in the gap analysis.
+- **Comment sample (DECIDED):** fetch and cache the *whole* tree (still one call), then per thread keep the **top `COMMENTS_PER_GAME` = 50 comments that name a player, ranked by `abs(score)`** (`games_threads.top_comments`).
+  - Filter first, then rank, so every game contributes the same number of comments.
+  - `abs(score)` keeps heavily downvoted takes too. Ranking by raw score would favour agreeable (usually positive) comments and push sentiment upward.
+  - Why 50: sentiment runs locally, so there's no API cap. The limit is CPU time and balance across games. 50 × ~1,230 games is about 60k comments, or ~75k (comment, player) pairs, roughly 1–2 hours of CPU scoring for a full season. Raise it later without refetching anything.
+  - Weighting uses `score` only (net upvotes − downvotes). `controversiality` is dropped (always 0 in Arctic Shift).
 
 ---
 
@@ -102,13 +137,13 @@ The PGT body (`selftext`) also contains both teams' box scores (players, minutes
 
 ### Primary: aspect-based model, run locally
 - **`yangheng/deberta-v3-base-absa-v1.1`** via `transformers.pipeline`: input (comment text, target player name as written in the comment) → negative/neutral/positive with probabilities.
-- Score = `P(pos) − P(neg)` → continuous −1..+1.
+- Distribution = `p_neg, p_neu, p_pos`, summarized as `P(pos) − P(neg)` → continuous −1..+1.
 - One inference per (comment, player) pair, so a comment that mentions two players gets two separate scores.
 - **Sarcasm flag:** `cardiffnlp/twitter-roberta-base-irony` on each mentioning comment. It doesn't change the score. It measures how much sarcasm there is and lets the dashboard filter or flag it.
 - Run **locally**, not through Hugging Face's hosted Inference API (that brings rate limits and a token back).
 - Pin the model revision in `settings.py` for reproducibility. The first run downloads a few hundred MB; say so in the README.
 - CPU-only torch is fine: roughly tens of pairs/second with batching, so a season-to-date backfill takes an hour or two, done once.
-- **Cache results** keyed by `(comment_id, player_id, model, revision)`. Inference is now the slow step; never redo it.
+- **Cache results** keyed by `(comment_id, player_id, model, revision)`, saved one file per thread under `cache/sentiment/` (see Storage). Inference is now the slow step; never redo it.
 - Import `transformers` inside functions so tests and the dashboard don't load torch.
 
 ### Evaluation baseline: course portal (Azure)
@@ -155,12 +190,13 @@ This gives a measured reason for choosing the HF model, keeps a course API techn
   - PER and net rating are rates.
   - Pair like with like: totals vs. mention counts, rates vs. sentiment per mention. Alternatively, control for minutes in the regression.
 - **Low-minute instability:** PER and net rating are noisy at low minutes. The top-8-by-minutes scope helps; also set a minimum-minutes threshold.
+- **`total_value` (DECIDED):** the mean of the z-scores of PER, WS and VORP (`teams_players.add_total_value`). Mean and std come from players with `MIN_MINUTES`+; everyone else gets a missing value. Multiplying `per * ws * vorp` was rejected because two negatives make a positive (WS −0.5 × VORP −0.4 > 0), and early-season VORP ≈ 0 zeroes out everyone.
 
 ---
 
 ## Pipeline architecture
 
-Same design as assignment 06: **extract steps** call the network and cache raw responses; **transform steps** turn cached JSON into DataFrames and never touch the network. `run_pipeline.py` runs every step in order. It is safe to re-run: anything already cached or scored is skipped.
+Same design as assignment 06: **extract steps** call the network and cache raw responses; **transform steps** turn cached JSON into DataFrames and never touch the network. `run.py` runs every step in order. It is safe to re-run: anything already cached or scored is skipped.
 
 Each game moves through:
 
@@ -176,13 +212,19 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `cache/nba/...`
   - `cache/bbref/advanced_<year>_<date>.html`
   - `cache/portal/...`
-- Tables: `output/*.parquet`. Every table is rebuilt from the cache, so outputs are always reproducible.
+- **Model output: `cache/sentiment/<post_id>_<model_label>_<revision>.parquet`, one file per thread.**
+  - Scoring is the hours-long step, so it can't be redone on every rebuild. The sentiment step scores only threads that have no file yet. The transform step just combines the existing files with `pd.concat`.
+  - Parquet files can't be appended to. One file per thread is what lets new threads be added without rewriting old ones.
+  - `model_label` is a short name set in `settings.py` (e.g. `absa`, `irony`), because Hugging Face model names contain `/`.
+  - `revision` must be a pinned commit hash, not `main`, before scoring at scale. Otherwise the file name doesn't say which model version produced the scores. Changing the label or revision means new files, so old and new scores never mix.
+- Tables: `output/*.parquet`. Every table is rebuilt from `cache/` (raw responses + cached model output), so outputs are always reproducible.
+  - Comments and mentions are cheap transforms, so they're rebuilt in full from the cached comment trees each run. If that gets slow, use the same one-file-per-thread pattern.
   - `games` — game_id, date, home/away team IDs, final score, status
   - `threads` — game_id, post_id, title, num_comments, discovered_at
-  - `comments` — comment_id, post_id, parent_id, body, score, controversiality, created_utc (no author)
+  - `comments` — comment_id, post_id, parent_id, depth, body, score, created_utc (no author)
   - `rosters` — game_id, player_id, team_id, minutes
   - `mentions` — comment_id, player_id, matched_text
-  - `sentiment` — comment_id, player_id, p_neg, p_neu, p_pos, score, sarcastic, model, revision
+  - `sentiment` — comment_id, player_id, p_neg, p_neu, p_pos, distribution (P(pos) − P(neg)), sarcastic, model, revision
   - `player_season_value` — player_id, season, snapshot_date, games, minutes, per, ws, vorp, net_rating
   - `players` — player_id (NBA), bbref_id, name, current team
   - `player_summary` — the final per-player table the dashboard reads
@@ -207,13 +249,17 @@ code/
   underrated/          the pipeline package
     settings.py        paths, URLs, model names, key loader, cache_path()
     apicalls.py        one function per external endpoint; no loops, no caching
-    pipeline.py        cached extract steps + JSON → DataFrame transforms
+    pipeline.py        cached extract steps only (check cache → call apicalls → save raw)
     mentions.py        roster-scoped player mention detection
     sentiment.py       HF model scoring (+ portal baselines for evaluation)
     values.py          BBRef + nba_api value metrics, player ID crosswalk
     analysis.py        aggregation, shrinkage, residuals
     charts.py          Plotly figures for the dashboard
-  run_pipeline.py      end-to-end run (the Video 1 demo)
+  teams_players.py     transforms: players, aliases, team IDs, value stats, total_value,
+                       team records (overlaps the planned values.py; may move into the package)
+  games_threads.py     transforms: games, post-game thread matching, comment flattening,
+                       top_comments sampling; `--start/--end` ET dates
+  run.py               end-to-end run (the Video 1 demo); not yet wired to either script
   dashboard.py         Streamlit app
   explore.py           step-by-step debugging script
 experiments/           early attempts and notebooks (development history)

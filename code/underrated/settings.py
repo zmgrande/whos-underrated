@@ -24,11 +24,22 @@ SEASON = "2026-27"          # nba_api format
 BBREF_SEASON_YEAR = 2027    # Basketball-Reference names a season by its end year
 TOP_N_PLAYERS_PER_TEAM = 8
 MIN_MINUTES = 200           # season minutes before a player's rate stats count
-MATURITY_HOURS = 36         # wait this long after a thread before fetching comments
+MATURITY_HOURS = 36         # Arctic Shift refreshes scores/num_comments ~36h after posting
+
+# Post-game threads for an ET game date D are searched from noon ET to noon ET
+# (D 16:00 UTC to D+1 16:00 UTC). No game ends before noon, and nobody always
+# posts right away: the Dec 2 Pacers-Hawks thread went up at 7am ET the next day.
+# The next day's earliest games end ~2:30pm ET, so they can't leak in.
+THREAD_WINDOW_START_HOUR_UTC = 16
+THREAD_WINDOW_HOURS = 24
+COMMENTS_PER_GAME = 50      # top comments naming a player, ranked by abs(score)
 
 # --- Data sources -----------------------------------------------------------------
 ARCTIC_BASE_URL = "https://arctic-shift.photon-reddit.com"
-ARCTIC_DELAY_SECONDS = 1.0
+ARCTIC_DELAY_SECONDS = 2.0
+ARCTIC_MAX_RETRIES = 12     # rate-limit waits are ~60s each, and can repeat
+ARCTIC_PAGE_SIZE = 50       # max is 100, but 100-row pages hit the rate limit more
+ARCTIC_POST_FIELDS = "id,title,link_flair_text,num_comments,score,created_utc"
 
 BBREF_ADVANCED_URL = (
     "https://www.basketball-reference.com/leagues/NBA_{year}_advanced.html"

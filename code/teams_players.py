@@ -12,6 +12,7 @@ Builds the player and team tables:
 (2) player stats
     - player_id, gp, mpg, minutes (season total), net_rating (nba_api advanced)
     - per, ws, vorp (Basketball-Reference advanced page): float
+    - total_value: average z-score of per, ws, vorp (players with MIN_MINUTES+)
 
 (3) teams
     - team_id, team_name, abbreviation, nickname, city (nba_api static data)
@@ -37,7 +38,7 @@ from underrated.pipeline import (
     rosters_step,
     team_records_step,
 )
-from underrated.settings import NICKNAMES_FILE, SEASON, output_path
+from underrated.settings import MIN_MINUTES, NICKNAMES_FILE, SEASON, output_path
 
 NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
@@ -178,6 +179,29 @@ def map_stats_players(players_df: pd.DataFrame, advanced_raw: dict,
     ]
 
 
+def add_total_value(stats: pd.DataFrame,
+                    min_minutes: int = MIN_MINUTES) -> pd.DataFrame:
+    """Add `total_value`: the average z-score of PER, WS and VORP.
+
+    A z-score is (x - mean) / std, i.e. how many standard deviations a player is
+    above (+) or below (-) average, which puts the three stats on one scale.
+    Multiplying them instead breaks on negatives: WS -0.5 x VORP -0.4 is positive.
+
+    Only players with at least `min_minutes` count: rate stats like PER are wild in
+    tiny samples (60 PER in 3 minutes), so they'd distort the mean and std. Players
+    below the cutoff get a missing total_value.
+    """
+    stats = stats.copy()
+    qualified = stats["minutes"] >= min_minutes
+    zscores = []
+    for column in ["per", "ws", "vorp"]:
+        pool = stats.loc[qualified, column]
+        zscores.append((stats[column] - pool.mean()) / pool.std())
+    stats["total_value"] = pd.concat(zscores, axis=1).mean(axis=1, skipna=False)
+    stats.loc[~qualified, "total_value"] = pd.NA
+    return stats
+
+
 # --- Teams -------------------------------------------------------------------------
 
 
@@ -214,7 +238,7 @@ def build(season: str = SEASON) -> dict:
 
     # Transform: no network from here on.
     players_df = map_teams_players(load_players(load_nicknames()), rosters_raw)
-    stats_df = map_stats_players(players_df, advanced_raw, bbref_html)
+    stats_df = add_total_value(map_stats_players(players_df, advanced_raw, bbref_html))
     teams_df = add_team_records(load_teams(), records_raw)
     return {"players": players_df, "player_stats": stats_df, "teams": teams_df}
 

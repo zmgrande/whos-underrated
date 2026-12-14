@@ -8,7 +8,9 @@ Every function does the same four things:
     3. fail right here on an HTTP error, not three steps later
     4. return the raw response (JSON as a dict, or HTML text for scraping)
 
-No loops, no DataFrames, no caching: those belong to pipeline.py.
+No loops, no DataFrames, no caching: those belong to pipeline.py. The one
+exception is arctic_get's retry loop: Arctic Shift answers "slow down" instead of
+data and says how long to wait, so retrying is part of making that one request.
 """
 
 import time
@@ -18,9 +20,15 @@ from nba_api.stats.endpoints import (
     commonallplayers,
     leaguedashplayerstats,
     leaguedashteamstats,
+    leaguegamelog,
 )
 
 from .settings import (  # noqa: F401  (portal names are used once those are written)
+    ARCTIC_BASE_URL,
+    ARCTIC_DELAY_SECONDS,
+    ARCTIC_MAX_RETRIES,
+    ARCTIC_PAGE_SIZE,
+    ARCTIC_POST_FIELDS,
     BBREF_ADVANCED_URL,
     LLM_MODEL,
     LLM_REASONING_EFFORT,
@@ -66,6 +74,15 @@ def nba_team_stats(season: str) -> dict:
     return endpoint.get_dict()
 
 
+def nba_game_log(season: str) -> dict:
+    """leaguegamelog: every game played so far, one row per team per game, with
+    GAME_ID, GAME_DATE (US Eastern), TEAM_ID, MATCHUP ("PHI vs. DEN" / "DEN @ PHI")
+    and PTS."""
+    time.sleep(NBA_API_DELAY_SECONDS)
+    endpoint = leaguegamelog.LeagueGameLog(season=season, timeout=NBA_API_TIMEOUT)
+    return endpoint.get_dict()
+
+
 # --- Basketball-Reference ----------------------------------------------------------
 
 
@@ -83,15 +100,48 @@ def bbref_advanced_html(year: int) -> str:
 # --- Arctic Shift (Reddit archive) -------------------------------------------------
 
 
-def search_posts(subreddit: str, title: str, after: str, before: str) -> dict:
-    """GET /api/posts/search — posts in a subreddit whose title matches, in a
-    UTC date window. Verify parameter names against the Arctic Shift docs."""
-    raise NotImplementedError
+# Every response is {"data": [...]}. When over its rate budget the API returns
+# HTTP 422 {"error": "Timeout. Maybe slow down a bit"} (sometimes 429), with an
+# X-RateLimit-Reset header giving the seconds until the budget resets.
 
 
-def comment_tree(post_id: str) -> dict:
-    """GET /api/comments/tree?link_id=<post_id> — every comment in one thread."""
-    raise NotImplementedError
+def arctic_get(path: str, params: dict) -> dict:
+    """GET an Arctic Shift endpoint, waiting out rate limits, and return the JSON."""
+    url = ARCTIC_BASE_URL + path
+    for _ in range(ARCTIC_MAX_RETRIES):
+        time.sleep(ARCTIC_DELAY_SECONDS)
+        response = requests.get(
+            url, params=params, headers={"User-Agent": USER_AGENT}, timeout=120
+        )
+        rate_limited = response.status_code == 429 or (
+            response.status_code == 422 and "Timeout" in response.text
+        )
+        if not rate_limited:
+            break
+        wait = float(response.headers.get("X-RateLimit-Reset", 60)) + 1
+        print(f"    Arctic Shift says slow down; waiting {wait:.0f}s")
+        time.sleep(wait)
+    response.raise_for_status()
+    return response.json()
+
+
+def arctic_posts_page(subreddit: str, after: int, before: int) -> dict:
+    """GET /api/posts/search — up to 100 posts in a subreddit, oldest first, created
+    after/before two epoch-second times. Only the fields we need (no author)."""
+    return arctic_get("/api/posts/search", {
+        "subreddit": subreddit,
+        "after": after,
+        "before": before,
+        "sort": "asc",
+        "limit": ARCTIC_PAGE_SIZE,
+        "fields": ARCTIC_POST_FIELDS,
+    })
+
+
+def arctic_comment_tree(post_id: str) -> dict:
+    """GET /api/comments/tree — every comment in one thread, nested like Reddit's
+    own JSON. limit=9999 returns the whole tree with no "more" stubs."""
+    return arctic_get("/api/comments/tree", {"link_id": f"t3_{post_id}", "limit": 9999})
 
 
 # --- Course portal (evaluation baseline) -------------------------------------------

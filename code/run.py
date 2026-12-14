@@ -1,9 +1,9 @@
 """
-run_pipeline.py — run every step once, in order. Safe to re-run: anything already
+run.py — run every step once, in order. Safe to re-run: anything already
 cached or scored is skipped.
 
-    python code/run_pipeline.py
-    python code/run_pipeline.py --start 2026-12-01 --end 2026-12-10
+    python code/run.py
+    python code/run.py --start 2026-12-01 --end 2026-12-10
 """
 
 import argparse

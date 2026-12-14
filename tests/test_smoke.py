@@ -6,7 +6,7 @@ import sys
 
 def test_run_pipeline_help():
     result = subprocess.run(
-        [sys.executable, "code/run_pipeline.py", "--help"],
+        [sys.executable, "code/run.py", "--help"],
         capture_output=True,
         text=True,
         timeout=60,
