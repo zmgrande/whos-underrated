@@ -1,22 +1,18 @@
-# The course image (mafudge/ist356) already has everything used in class.
-# Add any extra packages your project needs here, one per line, then rebuild
-# the dev container (or run: pip install -r requirements.txt).
 pytest
 pandas
 requests
 python-dotenv
 pyarrow            # Parquet output tables
-lxml               # pandas.read_html (Basketball-Reference)
+lxml
 streamlit>=1.56
 plotly>=6
 nba_api
 
-# Sentiment models (Hugging Face, run locally). CPU-only torch keeps the install small.
+# Sentiment models
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch
 transformers
 sentencepiece      # tokenizer for the DeBERTa ABSA model
 protobuf
 
-# The exact ruff GraderThan grades code style with.
 ruff==0.16.9
