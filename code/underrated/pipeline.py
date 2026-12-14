@@ -50,14 +50,36 @@ from .settings import (
 # --- Caching helpers ---------------------------------------------------------------
 
 
+def write_atomic(cache_file: str, write) -> None:
+    """Call write(path) on a temporary file, then rename it to `cache_file`.
+
+    A rename is all-or-nothing, so stopping the run (Ctrl+C, closed laptop)
+    mid-write leaves either no cache file or a complete one, never a half-written
+    file that would be "cached" forever. Leftover .tmp files are just overwritten.
+    """
+    tmp_file = cache_file + ".tmp"
+    write(tmp_file)
+    os.replace(tmp_file, cache_file)
+
+
+def write_json(path: str, data) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+
+
+def write_text(path: str, text: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
 def cached_json(cache_file: str, fetch) -> dict:
-    """Read `cache_file` if it exists; otherwise call `fetch()`, save, and return."""
+    """Read `cache_file` if it exists; otherwise call `fetch()`, save, and return.
+    If fetch() raises, nothing is saved, so the next run tries again."""
     if os.path.exists(cache_file):
         with open(cache_file, encoding="utf-8") as fh:
             return json.load(fh)
     data = fetch()
-    with open(cache_file, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
+    write_atomic(cache_file, lambda path: write_json(path, data))
     return data
 
 
@@ -67,8 +89,7 @@ def cached_text(cache_file: str, fetch) -> str:
         with open(cache_file, encoding="utf-8") as fh:
             return fh.read()
     text = fetch()
-    with open(cache_file, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    write_atomic(cache_file, lambda path: write_text(path, text))
     return text
 
 
@@ -77,7 +98,7 @@ def cached_parquet(cache_file: str, compute) -> pd.DataFrame:
     if os.path.exists(cache_file):
         return pd.read_parquet(cache_file)
     df = compute()
-    df.to_parquet(cache_file, index=False)
+    write_atomic(cache_file, lambda path: df.to_parquet(path, index=False))
     return df
 
 
@@ -237,7 +258,7 @@ def sentiment_step(post_id: str, pairs: pd.DataFrame) -> pd.DataFrame:
         cached = pd.concat([cached, new_rows], ignore_index=True) if len(cached) \
             else new_rows
         cached = cached[SENTIMENT_COLUMNS]
-        cached.to_parquet(cache_file, index=False)
+        write_atomic(cache_file, lambda path: cached.to_parquet(path, index=False))
 
     merged = pairs[SENTIMENT_KEY].merge(cached, on=SENTIMENT_KEY, how="left")
     return merged[SENTIMENT_COLUMNS]

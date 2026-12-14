@@ -15,23 +15,30 @@ Builds the game, thread and comment tables for a range of game dates:
     - comment_id, post_id, parent_id, depth, body, score, created_utc
 
 top_comments() then trims comments to the COMMENTS_PER_GAME that name a player,
-ranked by abs(score). It runs after mention detection, which isn't built yet.
+ranked by abs(score). mentions.py calls it after finding who each comment names.
 
 Like teams_players.py, every function is a transform except build(), the only
 place that calls the cached extract steps in underrated/pipeline.py.
 
+    python code/games_threads.py                 # whole season so far (backfill)
     python code/games_threads.py --start 2026-12-02 --end 2026-12-03
+
+The whole-season run takes hours the first time (Arctic Shift allows about 2
+requests a minute). Stop it whenever you like and run it again: every night
+and thread already fetched is read from cache/ instead of being fetched again.
 """
 
 import argparse
 import re
 
 import pandas as pd
+import requests
 
 from teams_players import result_set_frame
 from underrated.pipeline import game_log_step, posts_step, tree_step
 from underrated.settings import (
     COMMENTS_PER_GAME,
+    MATURITY_HOURS,
     SEASON,
     TEAM_ALIASES_FILE,
     output_path,
@@ -217,48 +224,108 @@ def top_comments(comments: pd.DataFrame, mentioned_ids,
 # --- Run ---------------------------------------------------------------------------
 
 
-def build(start: str, end: str, season: str = SEASON) -> dict:
-    """Games for the season, plus threads and comments for start..end (ET dates)."""
+FETCH_ERRORS = (requests.RequestException, ValueError)   # network, bad JSON
+
+
+def fetch_night(game_date: str, day_games: pd.DataFrame,
+                alias_to_team: dict) -> tuple | None:
+    """One night's kept threads and their comments, or None if not mature yet.
+
+    Returns (threads, comments, failed_post_ids). A thread whose comments fail
+    to download is left out of `threads` and listed in failed_post_ids; the
+    posts request failing raises, since then nothing about the night is known.
+    """
+    posts_raw = posts_step(game_date)
+    if posts_raw is None:
+        return None
+
+    candidates = match_threads(posts_raw, day_games, alias_to_team)
+    picked = pick_threads(candidates)
+    print(f"{game_date}: {len(day_games)} games, {len(candidates)} post-game "
+          f"threads, {len(picked)} kept")
+    unmatched = candidates[candidates["game_id"].isna()
+                           & (candidates["num_comments"] > 0)]
+    for title in unmatched["title"]:
+        print(f"    unmatched thread: {title[:90]}")
+    for game_id in set(day_games["game_id"]) - set(picked["game_id"]):
+        print(f"    no thread for game {game_id}")
+
+    comment_frames, failed = [], []
+    for post_id in picked["post_id"]:
+        try:
+            comment_frames.append(flatten_tree(tree_step(post_id), post_id))
+        except FETCH_ERRORS as error:
+            print(f"    thread {post_id} FAILED ({error})")
+            failed.append(post_id)
+    comments = (pd.concat(comment_frames, ignore_index=True) if comment_frames
+                else pd.DataFrame(columns=COMMENT_COLUMNS))
+    return picked[~picked["post_id"].isin(failed)], comments, failed
+
+
+def build(start: str | None = None, end: str | None = None,
+          season: str = SEASON) -> dict:
+    """Games for the season, plus threads and comments for start..end (ET dates).
+
+    By default start..end is opening night through the last night with games,
+    so the tables always hold every night fetched so far. That costs nothing
+    extra: a night already in cache/arctic/ is read from disk, not re-fetched.
+
+    Safe to stop and restart at any point:
+      - a night's posts and each thread's comments are saved the moment they
+        arrive, so a restart skips straight past them;
+      - a night or thread that fails (Arctic Shift down, out of retries) is
+        reported and skipped; nothing is saved for it, so the next run retries;
+      - nights under MATURITY_HOURS old are skipped until their scores settle;
+      - Ctrl+C stops the fetching but still returns the nights finished so far.
+    """
     games = games_table(game_log_step(season))
     alias_to_team = load_team_aliases()
-    thread_tables, comment_tables = [], []
+    start = start or games["game_date"].min()
+    end = end or games["game_date"].max()
+    game_dates = set(games["game_date"])
+    dates = [d for d in pd.date_range(start, end).strftime("%Y-%m-%d")
+             if d in game_dates]
+    print(f"{len(dates)} nights with games from {start} to {end}")
 
-    for game_date in pd.date_range(start, end).strftime("%Y-%m-%d"):
-        day_games = games[games["game_date"] == game_date]
-        if day_games.empty:
-            print(f"{game_date}: no games")
-            continue
-        posts_raw = posts_step(game_date)
-        if posts_raw is None:
-            print(f"{game_date}: not mature yet, skipped (try again later)")
-            continue
+    thread_tables, comment_tables, retry_later, not_mature = [], [], [], []
+    try:
+        for number, game_date in enumerate(dates, start=1):
+            print(f"[{number}/{len(dates)}] ", end="")
+            try:
+                night = fetch_night(game_date, games[games["game_date"] == game_date],
+                                    alias_to_team)
+            except FETCH_ERRORS as error:
+                print(f"{game_date}: FAILED ({error})")
+                retry_later.append(game_date)
+                continue
+            if night is None:
+                print(f"{game_date}: not mature yet")
+                not_mature.append(game_date)
+                continue
+            threads, comments, failed = night
+            thread_tables.append(threads)
+            comment_tables.append(comments)
+            if failed:
+                retry_later.append(game_date)
+    except KeyboardInterrupt:
+        # Everything fetched so far is already cached; keep it in the tables too.
+        print("\nStopped. Keeping the nights finished so far; run again to "
+              "continue where this left off.")
 
-        candidates = match_threads(posts_raw, day_games, alias_to_team)
-        picked = pick_threads(candidates)
-        print(f"{game_date}: {len(day_games)} games, {len(candidates)} post-game "
-              f"threads, {len(picked)} kept")
-        unmatched = candidates[candidates["game_id"].isna()
-                               & (candidates["num_comments"] > 0)]
-        for title in unmatched["title"]:
-            print(f"    unmatched thread: {title[:90]}")
-        for game_id in set(day_games["game_id"]) - set(picked["game_id"]):
-            print(f"    no thread for game {game_id}")
-
-        thread_tables.append(picked)
-        for post_id in picked["post_id"]:
-            comment_tables.append(flatten_tree(tree_step(post_id), post_id))
-
+    if not_mature:
+        print(f"Not mature yet (under {MATURITY_HOURS}h old): {', '.join(not_mature)}")
+    if retry_later:
+        print(f"FAILED, run again to retry: {', '.join(retry_later)}")
     threads = (pd.concat(thread_tables, ignore_index=True) if thread_tables
                else pd.DataFrame(columns=THREAD_COLUMNS))
     comments = (pd.concat(comment_tables, ignore_index=True) if comment_tables
                 else pd.DataFrame(columns=COMMENT_COLUMNS))
     return {"games": games, "threads": threads, "comments": comments}
 
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fetch games, threads, comments")
-    parser.add_argument("--start", required=True, help="first game date (ET)")
-    parser.add_argument("--end", required=True, help="last game date (ET)")
+    parser.add_argument("--start", help="first game date (ET); default: opening night")
+    parser.add_argument("--end", help="last game date (ET); default: latest night")
     args = parser.parse_args()
 
     tables = build(args.start, args.end)

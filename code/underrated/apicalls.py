@@ -122,7 +122,12 @@ def arctic_get(path: str, params: dict) -> dict:
         print(f"    Arctic Shift says slow down; waiting {wait:.0f}s")
         time.sleep(wait)
     response.raise_for_status()
-    return response.json()
+    data = response.json()
+    # An {"error": ...} body must raise, never return: pipeline.py would cache it
+    # as if it were that night's data, and it would never be fetched again.
+    if "error" in data or "data" not in data:
+        raise requests.HTTPError(f"Arctic Shift error: {data.get('error', data)}")
+    return data
 
 
 def arctic_posts_page(subreddit: str, after: int, before: int) -> dict:

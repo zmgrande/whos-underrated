@@ -230,6 +230,18 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
           → MENTIONS_LINKED → SCORED → AGGREGATED
 ```
 
+### Time alignment and backfill (DECIDED)
+- Value data (nba_api, BBRef) is a season-to-date snapshot that one request refreshes. Reddit data has to be fetched night by night. So the Reddit side is **backfilled to cover the whole season so far** (opening night 2026-10-20 onward, ~51 nights), then topped up daily. The comparison is season-to-date vs. season-to-date.
+- `python code/games_threads.py` with no dates covers opening night through the latest night with games. The first run takes hours because of Arctic Shift rate limits; later runs only fetch new mature nights.
+- **Stop/restart safe:**
+  - Every night's posts and every thread's tree are cached the moment they arrive, so a restart skips them.
+  - Cache files are written to a `.tmp` file and renamed, so an interrupted write never leaves a half-written file behind.
+  - An Arctic Shift `{"error": ...}` body raises instead of being cached.
+  - A failed night or thread is reported and retried on the next run.
+  - Ctrl+C still writes tables for the nights finished so far.
+  - mentions.py (NER per thread) and sentiment.py (per-thread files that grow) resume the same way.
+- Expected lag: stats run through yesterday; Reddit through about 2 days ago (36h maturity). Show both as-of dates in `player_summary` and on the dashboard.
+
 ### Storage (DECIDED: files, not SQLite)
 - Raw responses: `cache/` as JSON/HTML, one file per call:
   - `cache/arctic/posts_<date>.json`
