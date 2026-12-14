@@ -61,6 +61,25 @@ def test_underrated_is_low_sentiment_for_the_value():
                                                 "over-discussed"}
 
 
+def test_gap_ranks_the_player_against_his_own_value():
+    # High value, cold reception: underrated even though nobody tracks value.
+    table = pd.DataFrame({"total_value": [2.0, 0.0, -2.0, 1.0, -1.0],
+                          "weighted_distribution": [-0.8, 0.0, 0.0, 0.2, -0.1],
+                          "mentions": [30, 8, 6, 10, 5]})
+    scored = underrated_scores(table)
+    assert scored.loc[scored["rank"] == 1].index[0] == 0
+    assert scored["sentiment_gap"].tolist() == pytest.approx(
+        (scored["sentiment_z"] - scored["value_z"]).tolist())
+    assert scored["sentiment_gap"].idxmax() == 2       # worst player, neutral talk
+
+
+def test_image_urls_use_nba_ids():
+    from analysis import add_image_urls
+    urls = add_image_urls(pd.DataFrame({"player_id": [203999], "team_id": [1610612743]}))
+    assert urls.loc[0, "headshot_url"].endswith("/203999.png")
+    assert "/1610612743/" in urls.loc[0, "logo_url"]
+
+
 def test_player_daily_one_row_per_player_and_night():
     sentiment = pd.DataFrame({
         "comment_id": ["a", "b", "c"], "post_id": ["p", "p", "q"],

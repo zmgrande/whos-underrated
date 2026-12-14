@@ -10,16 +10,20 @@ season to date, and writes the tables the dashboard reads:
     - sentiment: mentions, in_game_mentions, positive, neutral, negative, score,
       mean_distribution, weighted_distribution
     - value_z, sentiment_z: both on one scale (z-scores among these players)
-    - sentiment_residual: sentiment_z minus what the fitted line predicts from
-      value_z, in standard deviations. Negative = r/nba is colder on him than
-      his value says (underrated); positive = warmer (overrated)
-    - verdict: "underrated" / "fair" / "overrated" (beyond +-VERDICT_CUTOFF)
-    - rank: 1 = most underrated
-    - attention_residual, attention_verdict: the same comparison for how much
-      he's talked about (log of mentions) instead of how warmly:
+    - sentiment_gap: sentiment_z - value_z. Negative = r/nba is colder on him
+      than his value (underrated); positive = warmer (overrated). The verdict
+      is about these outliers, not about how well sentiment tracks value.
+    - verdict: "underrated" / "fair" / "overrated", for a gap more than
+      VERDICT_CUTOFF of the gap's own standard deviations from 0
+    - rank: 1 = most underrated (most negative gap)
+    - sentiment_residual: distance from the line fitted through sentiment vs.
+      value (numpy.polyfit); kept for the scatter chart's trend line
+    - attention_gap, attention_verdict: the same gap for how much he's talked
+      about (z of log mentions) instead of how warmly:
       "under-discussed" / "normal" / "over-discussed"
     - sentiment_through: last game date with sentiment; stats_as_of: the date
       of the value snapshot
+    - headshot_url, logo_url: NBA.com images (linked, never downloaded)
 
 (2) player_daily — one row per (player, night he was mentioned), for the
     trend chart: mentions, label counts, score, both distributions. Nights
@@ -38,6 +42,8 @@ import pandas as pd
 
 from sentiment import sentiment_totals
 from underrated.settings import (
+    HEADSHOT_URL,
+    LOGO_URL,
     MIN_MENTIONS,
     SENTIMENT_METRIC,
     VERDICT_CUTOFF,
@@ -94,32 +100,53 @@ def verdicts(residuals: pd.Series, low: str, high: str,
                                [low, high], default=middle), index=residuals.index)
 
 
+def in_spreads(gap: pd.Series) -> pd.Series:
+    """A gap in units of its own standard deviation, for the verdict cutoff.
+    (Two unrelated z-scores differ by ~1.4 sd on average, so a raw +-1 cutoff
+    would call far too many players under- or overrated.)"""
+    spread = gap.std()
+    return gap / spread if spread > 1e-9 else gap * 0.0
+
+
 def underrated_scores(table: pd.DataFrame,
                       metric: str = SENTIMENT_METRIC) -> pd.DataFrame:
-    """Add value_z, sentiment_z, sentiment_residual, verdict and rank.
+    """Add value_z, sentiment_z, sentiment_gap, verdict, rank, and
+    sentiment_residual.
 
-    Fitting a line (numpy.polyfit) instead of subtracting value_z directly
-    allows for fans not rewarding value one-for-one: the residual is how far
-    a player sits from the typical sentiment for his level of value.
+    The gap compares each player with himself: how far his sentiment sits
+    above or below his own value, both in standard deviations. Jokić at value
+    +2.7 and sentiment -1.5 is a -4.2 gap: an extreme underrated outlier.
     """
     table = table.copy()
     table["value_z"] = zscore(table["total_value"])
     table["sentiment_z"] = zscore(table[metric])
+    table["sentiment_gap"] = table["sentiment_z"] - table["value_z"]
+    table["verdict"] = verdicts(in_spreads(table["sentiment_gap"]),
+                                "underrated", "overrated")
+    table["rank"] = table["sentiment_gap"].rank(method="first").astype("Int64")
     table["sentiment_residual"] = fit_residuals(table["value_z"], table["sentiment_z"])
-    table["verdict"] = verdicts(table["sentiment_residual"], "underrated", "overrated")
-    table["rank"] = table["sentiment_residual"].rank(method="first").astype("Int64")
     return table
 
 
 def attention_scores(table: pd.DataFrame) -> pd.DataFrame:
-    """Add attention_residual and attention_verdict: talked about less or more
-    than his value predicts. Uses log(mentions), because a handful of stars
-    get most of the mentions and would otherwise dominate the line."""
+    """Add attention_gap and attention_verdict: talked about less or more than
+    his value. Uses log(mentions), because a handful of stars get most of the
+    mentions and would otherwise be the only outliers."""
     table = table.copy()
-    attention_z = zscore(np.log(table["mentions"]))
-    table["attention_residual"] = fit_residuals(table["value_z"], attention_z)
-    table["attention_verdict"] = verdicts(table["attention_residual"],
+    table["attention_gap"] = zscore(np.log(table["mentions"])) - table["value_z"]
+    table["attention_verdict"] = verdicts(in_spreads(table["attention_gap"]),
                                           "under-discussed", "over-discussed")
+    return table
+
+
+def add_image_urls(table: pd.DataFrame) -> pd.DataFrame:
+    """Add headshot_url and logo_url: NBA.com's images, keyed by the same IDs
+    nba_api uses. Linked, not downloaded (they're the NBA's photos). Players
+    without a photo get NBA.com's gray silhouette, never a broken image."""
+    table = table.copy()
+    table["headshot_url"] = [HEADSHOT_URL.format(player_id=p) for p in table["player_id"]]
+    table["logo_url"] = [LOGO_URL.format(team_id=t) if pd.notna(t) else pd.NA
+                         for t in table["team_id"]]
     return table
 
 
@@ -138,8 +165,9 @@ SUMMARY_COLUMNS = (
     ["player_id", "full_name", "abbreviation", "wins", "losses"] + VALUE_COLUMNS
     + ["mentions", "in_game_mentions", "positive", "neutral", "negative", "score",
        "mean_distribution", "weighted_distribution", "value_z", "sentiment_z",
-       "sentiment_residual", "verdict", "rank", "attention_residual",
-       "attention_verdict", "sentiment_through", "stats_as_of"]
+       "sentiment_gap", "verdict", "rank", "sentiment_residual", "attention_gap",
+       "attention_verdict", "sentiment_through", "stats_as_of", "headshot_url",
+       "logo_url"]
 )
 
 
@@ -151,8 +179,8 @@ def build() -> dict:
     players = pd.read_parquet(output_path("players"))
     teams = pd.read_parquet(output_path("teams"))
 
-    summary = attention_scores(underrated_scores(
-        player_table(player_sentiment, player_stats, teams)))
+    summary = add_image_urls(attention_scores(underrated_scores(
+        player_table(player_sentiment, player_stats, teams))))
     summary["sentiment_through"] = sentiment["game_date"].max()
     summary["stats_as_of"] = (player_stats["stats_as_of"].iloc[0]
                               if "stats_as_of" in player_stats else pd.NA)
@@ -173,7 +201,7 @@ if __name__ == "__main__":
           f"stats as of {summary['stats_as_of'].iloc[0]}")
     print("verdicts:", summary["verdict"].value_counts().to_dict())
     show = ["rank", "full_name", "abbreviation", "total_value", "mentions",
-            SENTIMENT_METRIC, "sentiment_residual", "verdict", "attention_verdict"]
+            SENTIMENT_METRIC, "sentiment_gap", "verdict", "attention_verdict"]
     print("\nMost underrated:")
     print(summary[show].head(8).round(2).to_string(index=False))
     print("\nMost overrated:")

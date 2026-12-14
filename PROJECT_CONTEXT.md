@@ -275,10 +275,13 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
 ### Aggregation (built in `code/analysis.py`)
 - Season vs. season: `player_sentiment` (all fetched nights) against `player_stats` (season-to-date snapshot, `stats_as_of`).
 - Eligible: `MIN_MINUTES` (200) played, so `total_value` exists, and `MIN_MENTIONS` (5) sampled mentions.
-- `value_z` and `sentiment_z` (of `SENTIMENT_METRIC`, default `weighted_distribution`) are z-scores among eligible players. A line is fitted with `numpy.polyfit`; `sentiment_residual` is the distance from it in residual standard deviations. Verdict: ≤ −1 underrated, ≥ +1 overrated. The same is done for log(mentions) → `attention_verdict`.
+- `value_z` and `sentiment_z` (of `SENTIMENT_METRIC`, default `weighted_distribution`) are z-scores among eligible players.
+- **Verdict = the direct gap (DECIDED):** `sentiment_gap = sentiment_z − value_z`. The question is the outliers at the extremes, not whether sentiment tracks value. Verdict when the gap is beyond ±`VERDICT_CUTOFF` of its own standard deviation; `rank` 1 = most negative gap. The same with z(log mentions) → `attention_gap`, `attention_verdict`.
+- `sentiment_residual` (distance from a `numpy.polyfit` line) is kept only for the scatter chart's trend line.
+- `headshot_url`, `logo_url`: NBA.com images (`cdn.nba.com/headshots/nba/latest/260x190/{player_id}.png`, `cdn.nba.com/logos/nba/{team_id}/global/L/logo.svg`), linked, never downloaded or committed. Unknown IDs return a silhouette.
 - `player_daily`: per (player, game_date) totals for the trend chart. Nights without mentions have no row.
 - **Shrinkage: on hold** unless, after the backfill, the verdict extremes are dominated by players just over the mention cutoff.
-- **Open issue (14 games):** the fitted slope is ~0.08 (sentiment barely tracks value), so the residual is close to raw sentiment. High-value, well-liked players (Avdija) come out "overrated". Recheck after the backfill. If the slope stays near 0, base the verdict on the direct gap `sentiment_z − value_z`, which matches "liked less than his value" literally.
+- Why not the residual: with 14 games the fitted slope was ~0.08, so the residual was just raw sentiment and high-value, well-liked players (Avdija) came out "overrated". With the gap, Avdija is fair, and the underrated end is Jokić, Murray, Brunson, Giannis and Luka.
 - No team-level aggregation and no prior-season comparison (out of scope).
 
 ### Dashboard
