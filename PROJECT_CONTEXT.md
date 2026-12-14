@@ -158,7 +158,13 @@ Built in `code/mentions.py`. Outputs: `mentions`, `comment_sample` and `unlinked
 - **`yangheng/deberta-v3-base-absa-v1.1`** via `transformers.pipeline`: input (comment text, target player name as written in the comment) → negative/neutral/positive with probabilities.
 - Distribution = `p_neg, p_neu, p_pos`, summarized as `P(pos) − P(neg)` → continuous −1..+1.
 - One inference per (comment, player) pair, so a comment that mentions two players gets two separate scores.
-- **Sarcasm flag:** `cardiffnlp/twitter-roberta-base-irony` on each mentioning comment. It doesn't change the score. It measures how much sarcasm there is and lets the dashboard filter or flag it.
+- **Built in `code/sentiment.py`** (scores every pair in `comment_sample`; model in `models.score_aspects`; cache in `pipeline.sentiment_step`). Revision pinned to `10c9dff`.
+  - Comments longer than `SENTIMENT_CONTEXT_CHARS` (1200) are cut to the window centred on the mention.
+  - `label` = the most likely of the three classes.
+  - Per player: `mean_distribution`, plus `weighted_distribution = Σ(score·distribution) / Σ|score|`. A downvoted comment counts against its own opinion ("Embiid is washed" at −50 pushes Embiid up). Players whose comments all have score 0 get NA.
+  - First run: 634 pairs in ~2.5 min on CPU (~40 s of that is loading the model). 252 negative, 232 positive, 150 neutral.
+  - Spot-checking Jokić (20 negative of 29) showed mostly correct reads of a bad game. Misses: criticism of the coach landing on the player ("39 mins for Jokic in a blowout! Insanity") and slang ("Jokic is a cone").
+- **Postponed to focus on finishing:** sarcasm flag (`cardiffnlp/twitter-roberta-base-irony`) and the hand-labeled accuracy check below.
 - Run **locally**, not through Hugging Face's hosted Inference API (that brings rate limits and a token back).
 - Pin the model revision in `settings.py` for reproducibility. The first run downloads a few hundred MB; say so in the README.
 - CPU-only torch is fine: roughly tens of pairs/second with batching, so a season-to-date backfill takes an hour or two, done once.
@@ -232,8 +238,8 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `cache/bbref/advanced_<year>_<date>.html`
   - `cache/portal/...`
 - **NER output: `cache/ner/<post_id>_ner_<revision[:7]>.parquet`, one file per thread** (`pipeline.ner_step`). The same pattern as sentiment below, already in use.
-- **Model output: `cache/sentiment/<post_id>_<model_label>_<revision>.parquet`, one file per thread.**
-  - Scoring is the hours-long step, so it can't be redone on every rebuild. The sentiment step scores only threads that have no file yet. The transform step just combines the existing files with `pd.concat`.
+- **Model output: `cache/sentiment/<post_id>_absa_<revision[:7]>.parquet`, one file per thread** (`pipeline.sentiment_step`).
+  - Scoring is the slow step, so it can't be redone on every rebuild. Each file is keyed by (comment_id, player_id, matched_text). On a re-run only pairs not already in the file are scored and appended, so new threads or new nicknames cost only the new pairs. The transform step combines the files with `pd.concat`.
   - Parquet files can't be appended to. One file per thread is what lets new threads be added without rewriting old ones.
   - `model_label` is a short name set in `settings.py` (e.g. `absa`, `irony`), because Hugging Face model names contain `/`.
   - `revision` must be a pinned commit hash, not `main`, before scoring at scale. Otherwise the file name doesn't say which model version produced the scores. Changing the label or revision means new files, so old and new scores never mix.
@@ -246,7 +252,8 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `mentions` — comment_id, post_id, player_id, matched_text, start, end, method (alias/ner), in_game
   - `comment_sample` — comments columns + n_players; the top 50 per thread that name a player, by abs(score)
   - `unlinked_names` — name, comments (people NER found that no roster name matches)
-  - `sentiment` — comment_id, player_id, p_neg, p_neu, p_pos, distribution (P(pos) − P(neg)), sarcastic, model, revision
+  - `sentiment` — comment_id, post_id, game_id, game_date, player_id, matched_text, in_game, score, n_players, p_neg, p_neu, p_pos, distribution (P(pos) − P(neg)), label
+  - `player_sentiment` — player_id, full_name, team_id, mentions, in_game_mentions, games, positive, neutral, negative, score (sum), mean_distribution, weighted_distribution
   - `player_season_value` — player_id, season, snapshot_date, games, minutes, per, ws, vorp, net_rating
   - `players` — player_id (NBA), bbref_id, name, current team
   - `player_summary` — the final per-player table the dashboard reads
@@ -272,20 +279,19 @@ code/
     settings.py        paths, URLs, model names, key loader, cache_path()
     apicalls.py        one function per external endpoint; no loops, no caching
     pipeline.py        cached extract steps only (check cache → call apicalls → save raw)
-    models.py          one function per local HF model (NER now, sentiment next); no caching
-    sentiment.py       HF model scoring (+ portal baselines for evaluation)
-    values.py          BBRef + nba_api value metrics, player ID crosswalk
+    models.py          one function per local HF model (NER, aspect sentiment); no caching
     analysis.py        aggregation, shrinkage, residuals
     charts.py          Plotly figures for the dashboard
-  teams_players.py     transforms: players, aliases, team IDs, value stats, total_value,
-                       team records (overlaps the planned values.py; may move into the package)
+  teams_players.py     transforms: players, aliases, team IDs, value stats (PER/WS/VORP,
+                       net rating), total_value, team records
   games_threads.py     transforms: games, post-game thread matching, comment flattening,
                        top_comments sampling; `--start/--end` ET dates
   mentions.py          transforms: aliases, normalizing, NER-backed mention matching,
                        comment_sample (top 50 by abs(score)), unlinked_names
-  run.py               end-to-end run (the Video 1 demo); not yet wired to either script
+  sentiment.py         transforms: (comment, player) pairs, distribution + label,
+                       player_sentiment counts and score-weighted distribution
+  run.py               end-to-end run (the Video 1 demo); not yet wired to the scripts
   dashboard.py         Streamlit app
-  explore.py           step-by-step debugging script
 experiments/           early attempts and notebooks (development history)
 data/                  hand-made inputs: team_aliases.csv, nicknames.csv, labels.csv
 cache/                 raw API responses (git-ignored)

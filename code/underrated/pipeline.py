@@ -18,6 +18,7 @@ re-running on the same day is free, and the next day fetches a fresh snapshot.
     Arctic Shift      ─posts_step(date)─────▶ raw JSON ─▶ that night's r/nba posts
     Arctic Shift      ─tree_step(post_id)───▶ raw JSON ─▶ one thread's comments
     NER model (local) ─ner_step(post_id)────▶ Parquet  ─▶ people named in comments
+    ABSA model (local)─sentiment_step(id)───▶ Parquet  ─▶ distribution per mention
 
 Reddit data is only cached once it is mature: Arctic Shift shows score and
 num_comments as 0/1 until it refreshes a post ~36h later, and a cached immature
@@ -38,6 +39,8 @@ from .settings import (
     MATURITY_HOURS,
     NER_LABEL,
     NER_MODEL_REVISION,
+    SENTIMENT_LABEL,
+    SENTIMENT_MODEL_REVISION,
     THREAD_WINDOW_HOURS,
     THREAD_WINDOW_START_HOUR_UTC,
     cache_path,
@@ -203,3 +206,38 @@ def ner_step(post_id: str, comments: pd.DataFrame) -> pd.DataFrame:
 
     file_name = f"{post_id}_{NER_LABEL}_{NER_MODEL_REVISION[:7]}.parquet"
     return cached_parquet(cache_path("ner", file_name), compute)
+
+
+SENTIMENT_KEY = ["comment_id", "player_id", "matched_text"]
+SENTIMENT_COLUMNS = SENTIMENT_KEY + ["p_neg", "p_neu", "p_pos"]
+
+
+def sentiment_step(post_id: str, pairs: pd.DataFrame) -> pd.DataFrame:
+    """The sentiment model's distribution for each (comment, player) pair in one
+    thread, cached as cache/sentiment/<post_id>_absa_<revision>.parquet.
+
+    `pairs` needs comment_id, player_id, matched_text, and text (the comment,
+    cut to the part around the mention). Unlike ner_step the cache grows: pairs
+    already in the file are read back, only new ones are scored and appended.
+    So adding nicknames later (which adds mentions) only scores the new pairs.
+    """
+    file_name = f"{post_id}_{SENTIMENT_LABEL}_{SENTIMENT_MODEL_REVISION[:7]}.parquet"
+    cache_file = cache_path("sentiment", file_name)
+    cached = (pd.read_parquet(cache_file) if os.path.exists(cache_file)
+              else pd.DataFrame(columns=SENTIMENT_COLUMNS))
+
+    known = set(cached[SENTIMENT_KEY].itertuples(index=False, name=None))
+    is_new = [key not in known
+              for key in pairs[SENTIMENT_KEY].itertuples(index=False, name=None)]
+    new = pairs[is_new]
+    if len(new):
+        scored = models.score_aspects(list(new["text"]), list(new["matched_text"]))
+        new_rows = pd.concat([new[SENTIMENT_KEY].reset_index(drop=True),
+                              pd.DataFrame(scored)], axis=1)
+        cached = pd.concat([cached, new_rows], ignore_index=True) if len(cached) \
+            else new_rows
+        cached = cached[SENTIMENT_COLUMNS]
+        cached.to_parquet(cache_file, index=False)
+
+    merged = pairs[SENTIMENT_KEY].merge(cached, on=SENTIMENT_KEY, how="left")
+    return merged[SENTIMENT_COLUMNS]

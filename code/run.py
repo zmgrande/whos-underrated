@@ -14,7 +14,6 @@ STEPS = [
     "comments",     # fetch + flatten comment trees
     "mentions",     # roster-scoped player mentions
     "sentiment",    # Hugging Face scoring
-    "values",       # PER / WS / VORP / net rating
     "analysis",     # aggregate + residuals -> output/player_summary.parquet
 ]
 

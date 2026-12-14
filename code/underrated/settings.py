@@ -94,10 +94,17 @@ LEAGUE_SKIP_NAMES = {"jenkins", "pippen", "simmons", "wade"}
 FUZZY_NAME_CUTOFF = 0.85    # how close a misspelled name must be (difflib ratio)
 
 # --- Sentiment models (Hugging Face, run locally) ---------------------------------
+# Aspect-based sentiment: given a comment AND a player name in it, how does the
+# comment feel about that player? Pinned to a commit so results stay comparable.
 SENTIMENT_MODEL = "yangheng/deberta-v3-base-absa-v1.1"
+SENTIMENT_MODEL_REVISION = "10c9dff335a44073e1352360c3a7bc54dc58eb01"
+SENTIMENT_LABEL = "absa"
+SENTIMENT_BATCH_SIZE = 16
+# DeBERTa reads at most 512 tokens, so a long comment is cut to this many
+# characters around the mention (the part that talks about that player).
+SENTIMENT_CONTEXT_CHARS = 1200
+# Not used yet (sarcasm flag postponed).
 IRONY_MODEL = "cardiffnlp/twitter-roberta-base-irony"
-# Pin these to a commit hash after the first download, so results stay comparable.
-SENTIMENT_MODEL_REVISION = "main"
 IRONY_MODEL_REVISION = "main"
 
 

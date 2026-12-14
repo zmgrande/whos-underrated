@@ -11,7 +11,15 @@ tests or the dashboard) doesn't load torch. Each model is loaded once per run.
 
 from functools import lru_cache
 
-from .settings import NER_BATCH_SIZE, NER_MAX_CHARS, NER_MODEL, NER_MODEL_REVISION
+from .settings import (
+    NER_BATCH_SIZE,
+    NER_MAX_CHARS,
+    NER_MODEL,
+    NER_MODEL_REVISION,
+    SENTIMENT_BATCH_SIZE,
+    SENTIMENT_MODEL,
+    SENTIMENT_MODEL_REVISION,
+)
 
 
 @lru_cache(maxsize=1)
@@ -52,3 +60,34 @@ def tag_entities(texts: list) -> list:
         ]
         for entities in results
     ]
+
+
+@lru_cache(maxsize=1)
+def sentiment_pipeline():
+    """The aspect-based sentiment model (~700 MB on first use, then reused).
+
+    top_k=None returns all three labels' probabilities, not just the winner.
+    """
+    from transformers import pipeline
+
+    return pipeline(
+        "text-classification",
+        model=SENTIMENT_MODEL,
+        revision=SENTIMENT_MODEL_REVISION,
+        top_k=None,
+    )
+
+
+def score_aspects(texts: list, aspects: list) -> list:
+    """How each text feels about its aspect (a player name as written in it):
+    one {"p_neg", "p_neu", "p_pos"} per (text, aspect) pair, summing to 1.
+
+        score_aspects(["Maxey was great, Embiid washed"], ["Embiid"])
+        -> [{"p_neg": 0.99, "p_neu": 0.01, "p_pos": 0.00}]
+    """
+    inputs = [{"text": text, "text_pair": aspect} for text, aspect in zip(texts, aspects)]
+    results = sentiment_pipeline()(inputs, batch_size=SENTIMENT_BATCH_SIZE,
+                                   truncation=True)
+    keys = {"negative": "p_neg", "neutral": "p_neu", "positive": "p_pos"}
+    return [{keys[r["label"].lower()]: float(r["score"]) for r in result}
+            for result in results]
