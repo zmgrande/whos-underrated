@@ -284,11 +284,14 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
 - Why not the residual: with 14 games the fitted slope was ~0.08, so the residual was just raw sentiment and high-value, well-liked players (Avdija) came out "overrated". With the gap, Avdija is fair, and the underrated end is Jokić, Murray, Brunson, Giannis and Luka.
 - No team-level aggregation and no prior-season comparison (out of scope).
 
-### Dashboard
-- Streamlit + Plotly, reading `output/player_summary.parquet` (cached with `st.cache_data`):
-  - value vs. sentiment scatter with the most under- and overrated players labeled
-  - filterable leaderboard
-  - per-player drill-down: trend over time and sample comments, with a sarcasm flag
+### Dashboard (built: `code/dashboard.py` + `code/underrated/charts.py`)
+- Streamlit + Plotly, reading `player_summary` and `player_daily` (cached with `st.cache_data`). `streamlit run code/dashboard.py`
+- Filters in one row: sentiment/attention, teams, minimum mentions. They narrow the view; verdicts stay relative to all eligible players.
+- **Overview tab:** `value_scatter` (diagonal = gap 0, gray fair band, outliers named, top-3 headshots, optional trend line), `gap_leaderboard`, `label_breakdown`, and a sortable table with headshots.
+- **Player tab:** headshot, logo, stat line, verdict, `player_trend` (dots per night + 5-night rolling average), label mix.
+- Colors: orange = underrated, aqua = overrated, gray = fair. Comment labels are red / gray / blue. Verdicts are always named (legend, labels, hover).
+- No raw comment text is shown (aggregates only).
+- Chart functions take DataFrames and return figures (tests in `tests/test_charts.py`). Kaleido was installed locally only to render PNGs for checking; it's not a project dependency.
 
 ---
 
