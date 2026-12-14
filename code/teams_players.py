@@ -13,6 +13,7 @@ Builds the player and team tables:
     - player_id, gp, mpg, minutes (season total), net_rating (nba_api advanced)
     - per, ws, vorp (Basketball-Reference advanced page): float
     - total_value: average z-score of per, ws, vorp (players with MIN_MINUTES+)
+    - stats_as_of: the date of this season-to-date snapshot
 
 (3) teams
     - team_id, team_name, abbreviation, nickname, city (nba_api static data)
@@ -37,6 +38,7 @@ from underrated.pipeline import (
     player_advanced_step,
     rosters_step,
     team_records_step,
+    today,
 )
 from underrated.settings import MIN_MINUTES, NICKNAMES_FILE, SEASON, output_path
 
@@ -239,6 +241,9 @@ def build(season: str = SEASON) -> dict:
     # Transform: no network from here on.
     players_df = map_teams_players(load_players(load_nicknames()), rosters_raw)
     stats_df = add_total_value(map_stats_players(players_df, advanced_raw, bbref_html))
+    # The stats are a season-to-date snapshot from today's cache files; record the
+    # date so analysis can show which day the value numbers are as of.
+    stats_df["stats_as_of"] = today()
     teams_df = add_team_records(load_teams(), records_raw)
     return {"players": players_df, "player_stats": stats_df, "teams": teams_df}
 

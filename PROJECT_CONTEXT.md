@@ -268,12 +268,18 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `player_sentiment` — player_id, full_name, team_id, mentions, in_game_mentions, games, positive, neutral, negative, score (sum), mean_distribution, weighted_distribution
   - `player_season_value` — player_id, season, snapshot_date, games, minutes, per, ws, vorp, net_rating
   - `players` — player_id (NBA), bbref_id, name, current team
-  - `player_summary` — the final per-player table the dashboard reads
+  - `player_summary` — the final per-player table the dashboard reads: team, value stats, sentiment totals, value_z, sentiment_z, sentiment_residual, verdict, rank, attention_residual, attention_verdict, sentiment_through, stats_as_of
+  - `player_daily` — player_id, full_name, game_date + the player_sentiment totals for that night
 - SQLite is the documented next step if the data outgrows files (gap analysis material).
 
-### Aggregation
-- Shrink small samples toward the league mean (a weighted average) so bench players with few mentions don't dominate.
-- Regress sentiment/popularity on value metrics (`numpy.polyfit` is enough); large negative residuals = underrated.
+### Aggregation (built in `code/analysis.py`)
+- Season vs. season: `player_sentiment` (all fetched nights) against `player_stats` (season-to-date snapshot, `stats_as_of`).
+- Eligible: `MIN_MINUTES` (200) played, so `total_value` exists, and `MIN_MENTIONS` (5) sampled mentions.
+- `value_z` and `sentiment_z` (of `SENTIMENT_METRIC`, default `weighted_distribution`) are z-scores among eligible players. A line is fitted with `numpy.polyfit`; `sentiment_residual` is the distance from it in residual standard deviations. Verdict: ≤ −1 underrated, ≥ +1 overrated. The same is done for log(mentions) → `attention_verdict`.
+- `player_daily`: per (player, game_date) totals for the trend chart. Nights without mentions have no row.
+- **Shrinkage: on hold** unless, after the backfill, the verdict extremes are dominated by players just over the mention cutoff.
+- **Open issue (14 games):** the fitted slope is ~0.08 (sentiment barely tracks value), so the residual is close to raw sentiment. High-value, well-liked players (Avdija) come out "overrated". Recheck after the backfill. If the slope stays near 0, base the verdict on the direct gap `sentiment_z − value_z`, which matches "liked less than his value" literally.
+- No team-level aggregation and no prior-season comparison (out of scope).
 
 ### Dashboard
 - Streamlit + Plotly, reading `output/player_summary.parquet` (cached with `st.cache_data`):
@@ -292,7 +298,6 @@ code/
     apicalls.py        one function per external endpoint; no loops, no caching
     pipeline.py        cached extract steps only (check cache → call apicalls → save raw)
     models.py          one function per local HF model (NER, aspect sentiment); no caching
-    analysis.py        aggregation, shrinkage, residuals
     charts.py          Plotly figures for the dashboard
   teams_players.py     transforms: players, aliases, team IDs, value stats (PER/WS/VORP,
                        net rating), total_value, team records
@@ -302,6 +307,8 @@ code/
                        comment_sample (top 50 by abs(score)), unlinked_names
   sentiment.py         transforms: (comment, player) pairs, distribution + label,
                        player_sentiment counts and score-weighted distribution
+  analysis.py          transforms: eligibility, z-scores, polyfit residuals, verdicts,
+                       attention, player_daily -> player_summary, player_daily
   run.py               end-to-end run (the Video 1 demo); not yet wired to the scripts
   dashboard.py         Streamlit app
 experiments/           early attempts and notebooks (development history)

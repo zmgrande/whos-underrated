@@ -75,13 +75,19 @@ def label_sentiment(scored: pd.DataFrame) -> pd.DataFrame:
     return scored
 
 
-def player_sentiment(sentiment: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
-    """Per-player totals from the per-mention sentiment table."""
+TOTAL_COLUMNS = ["mentions", "in_game_mentions", "games", "positive", "neutral",
+                 "negative", "score", "mean_distribution", "weighted_distribution"]
+
+
+def sentiment_totals(sentiment: pd.DataFrame, by: list) -> pd.DataFrame:
+    """Mention counts, label counts, total score and both distributions for
+    each group in `by`: ["player_id"] for the season, ["player_id",
+    "game_date"] for each night. Returns a DataFrame indexed by `by`."""
     df = sentiment.assign(
         weighted=sentiment["score"] * sentiment["distribution"],
         abs_score=sentiment["score"].abs(),
     )
-    totals = df.groupby("player_id").agg(
+    totals = df.groupby(by).agg(
         mentions=("comment_id", "size"),
         in_game_mentions=("in_game", "sum"),
         games=("post_id", "nunique"),
@@ -90,18 +96,22 @@ def player_sentiment(sentiment: pd.DataFrame, players: pd.DataFrame) -> pd.DataF
         weighted_sum=("weighted", "sum"),
         abs_score=("abs_score", "sum"),
     )
-    counts = (pd.crosstab(df["player_id"], df["label"])
-              .reindex(columns=["positive", "neutral", "negative"], fill_value=0))
+    counts = (df.groupby(by + ["label"]).size().unstack("label")
+              .reindex(columns=["positive", "neutral", "negative"]).fillna(0)
+              .astype(int))
     totals = totals.join(counts)
     # Every mention scored 0 -> no votes to weight by -> NA, not a divide-by-zero.
     totals["weighted_distribution"] = (
         totals["weighted_sum"] / totals["abs_score"].where(totals["abs_score"] > 0))
+    totals["in_game_mentions"] = totals["in_game_mentions"].astype(int)
+    return totals[TOTAL_COLUMNS]
 
-    columns = ["mentions", "in_game_mentions", "games", "positive", "neutral",
-               "negative", "score", "mean_distribution", "weighted_distribution"]
+
+def player_sentiment(sentiment: pd.DataFrame, players: pd.DataFrame) -> pd.DataFrame:
+    """Season totals per player, with name and team."""
+    totals = sentiment_totals(sentiment, ["player_id"])
     table = (players[["player_id", "full_name", "team_id"]]
-             .merge(totals[columns], left_on="player_id", right_index=True))
-    table["in_game_mentions"] = table["in_game_mentions"].astype(int)
+             .merge(totals, left_on="player_id", right_index=True))
     return table.sort_values("mentions", ascending=False).reset_index(drop=True)
 
 

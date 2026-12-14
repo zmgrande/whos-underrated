@@ -24,6 +24,9 @@ SEASON = "2026-27"          # nba_api format
 BBREF_SEASON_YEAR = 2027    # Basketball-Reference names a season by its end year
 TOP_N_PLAYERS_PER_TEAM = 8
 MIN_MINUTES = 200           # season minutes before a player's rate stats count
+MIN_MENTIONS = 5            # sampled mentions before a player's sentiment counts
+SENTIMENT_METRIC = "weighted_distribution"   # or "mean_distribution" (no vote weighting)
+VERDICT_CUTOFF = 1.0        # residual std devs from the line to call under/overrated
 MATURITY_HOURS = 36         # Arctic Shift refreshes scores/num_comments ~36h after posting
 
 # Post-game threads for an ET game date D are searched from noon ET to noon ET
