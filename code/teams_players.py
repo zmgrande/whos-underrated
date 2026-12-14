@@ -12,7 +12,8 @@ Builds the player and team tables:
 (2) player stats
     - player_id, gp, mpg, minutes (season total), net_rating (nba_api advanced)
     - per, ws, vorp (Basketball-Reference advanced page): float
-    - total_value: average z-score of per, ws, vorp (players with MIN_MINUTES+)
+    - total_value: average z-score of per, ws, vorp (players with MIN_MINUTES+);
+      net_rating is kept as data but not averaged in
     - stats_as_of: the date of this season-to-date snapshot
 
 (3) teams
@@ -43,6 +44,9 @@ from underrated.pipeline import (
 from underrated.settings import MIN_MINUTES, NICKNAMES_FILE, SEASON, output_path, write_tables
 
 NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+# Averaged (as z-scores) into total_value. net_rating is still extracted and shown,
+# but left out: it tracks team record (r = 0.70 with win %), not the player alone.
+VALUE_STATS = ["per", "ws", "vorp"]
 
 
 def result_set_frame(raw: dict, index: int = 0) -> pd.DataFrame:
@@ -189,14 +193,18 @@ def add_total_value(stats: pd.DataFrame,
     above (+) or below (-) average, which puts the three stats on one scale.
     Multiplying them instead breaks on negatives: WS -0.5 x VORP -0.4 is positive.
 
-    Only players with at least `min_minutes` count: rate stats like PER are wild in
-    tiny samples (60 PER in 3 minutes), so they'd distort the mean and std. Players
-    below the cutoff get a missing total_value.
+    Net rating is not averaged in: it mostly measures the team (r = 0.70 with team
+    win %), and adding it pushed total_value's team correlation from 0.36 to 0.50.
+
+    Only players with at least `min_minutes` count: rate stats like PER are wild
+    in tiny samples (60 PER in 3 minutes), so they'd distort the mean and std.
+    Players below the cutoff, or missing any of the three stats, get a missing
+    total_value.
     """
     stats = stats.copy()
     qualified = stats["minutes"] >= min_minutes
     zscores = []
-    for column in ["per", "ws", "vorp"]:
+    for column in VALUE_STATS:
         pool = stats.loc[qualified, column]
         zscores.append((stats[column] - pool.mean()) / pool.std())
     stats["total_value"] = pd.concat(zscores, axis=1).mean(axis=1, skipna=False)

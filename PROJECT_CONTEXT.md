@@ -19,7 +19,7 @@ This file is the project context: decisions already made, constraints, and open 
   - **Popularity:** number of mentions.
   - **Sentiment:** per-player distribution, continuous on **−1..+1** (`P(pos) − P(neg)` from the sentiment model). Its sign gives positive/negative; values near 0 are neutral.
   - **Crowd agreement:** comment `score` (net upvotes) as a weight, and how upvoted positive vs. negative comments about the player are. (`controversiality` was dropped: it's always 0 in Arctic Shift.)
-- **Compare against value (DECIDED):** season-level **PER, WS, VORP, and net rating**.
+- **Compare against value (DECIDED):** season-level **PER, WS and VORP** (net rating is extracted and shown, but not part of total_value).
   - Current season: season-to-date values.
   - Previous seasons: full-season values.
 - **Output:** a season-level tracker (season-to-date for the current season). "Underrated" = negative residual when sentiment/popularity is regressed on value.
@@ -200,7 +200,7 @@ This gives a measured reason for choosing the HF model, keeps a course API techn
 
 ---
 
-## Player value data (DECIDED: season-level PER, WS, VORP, net rating)
+## Player value data (DECIDED: season-level PER, WS, VORP in total_value; net rating extracted for display)
 - **PER, WS, VORP — Basketball-Reference** season "Advanced" page, e.g. `https://www.basketball-reference.com/leagues/NBA_2027_advanced.html` (2026-27 season).
   - One page covers all players. Parse with `pandas.read_html`.
   - Current season: fetch once a day. Past seasons: fetch once.
@@ -215,7 +215,9 @@ This gives a measured reason for choosing the HF model, keeps a course API techn
   - PER and net rating are rates.
   - Pair like with like: totals vs. mention counts, rates vs. sentiment per mention. Alternatively, control for minutes in the regression.
 - **Low-minute instability:** PER and net rating are noisy at low minutes. The top-8-by-minutes scope helps; also set a minimum-minutes threshold.
-- **`total_value` (DECIDED):** the mean of the z-scores of PER, WS and VORP (`teams_players.add_total_value`). Mean and std come from players with `MIN_MINUTES`+; everyone else gets a missing value. Multiplying `per * ws * vorp` was rejected because two negatives make a positive (WS −0.5 × VORP −0.4 > 0), and early-season VORP ≈ 0 zeroes out everyone.
+- **`total_value` (DECIDED):** the mean of the z-scores of **PER, WS and VORP** (`teams_players.VALUE_STATS`, `add_total_value`). Net rating is still extracted, stored in `player_stats`, and shown on the dashboard, but it is **not** averaged in.
+  - Tried on 2026-12-14: raw net rating correlates 0.70 with team win %. Adding it pushed total_value's team correlation from 0.36 to 0.50.
+  - Team-relative versions tested: player minus team net (r 0.02 with win %), and approximate on/off (r 0.07). Both removed the team effect, but on/off punishes stars' backups. Decision: keep 3 stats. This is worth a mention in the gap analysis. Mean and std come from players with `MIN_MINUTES`+; everyone else gets a missing value. Multiplying `per * ws * vorp` was rejected because two negatives make a positive (WS −0.5 × VORP −0.4 > 0), and early-season VORP ≈ 0 zeroes out everyone.
 
 ---
 

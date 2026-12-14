@@ -149,10 +149,25 @@ def test_total_value_is_mean_zscore_and_skips_low_minutes():
         "per": [10.0, 15.0, 20.0, 60.0],
         "ws": [-0.5, 1.0, 2.5, 0.1],
         "vorp": [-0.4, 0.3, 1.0, 0.0],
+        "net_rating": [-6.0, 0.0, 6.0, 40.0],
     })
     result = add_total_value(stats, min_minutes=200).set_index("player_id")
     # Each stat is evenly spaced, so the z-scores are -1, 0, +1 for every stat.
+    # (net_rating is in the frame but not averaged; player 4's 40 is ignored.)
     assert result.loc[1, "total_value"] == -1.0      # two negatives stay negative
     assert result.loc[2, "total_value"] == 0.0
     assert result.loc[3, "total_value"] == 1.0
     assert pd.isna(result.loc[4, "total_value"])     # below the minutes cutoff
+
+
+def test_net_rating_is_not_part_of_total_value():
+    stats = pd.DataFrame({
+        "player_id": [1, 2, 3], "minutes": [500, 500, 500],
+        "per": [15.0, 15.0, 15.1], "ws": [1.0, 1.0, 1.1], "vorp": [0.5, 0.5, 0.6],
+        "net_rating": [-10.0, 0.0, 10.0],
+    })
+    result = add_total_value(stats, min_minutes=200).set_index("player_id")
+    # Players 1 and 2 differ only in net rating, which is kept as data but is
+    # mostly a team stat, so it doesn't move total_value.
+    assert result.loc[1, "total_value"] == result.loc[2, "total_value"]
+    assert result.loc[2, "net_rating"] == 0.0
