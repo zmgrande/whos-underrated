@@ -40,7 +40,7 @@ from underrated.pipeline import (
     team_records_step,
     today,
 )
-from underrated.settings import MIN_MINUTES, NICKNAMES_FILE, SEASON, output_path
+from underrated.settings import MIN_MINUTES, NICKNAMES_FILE, SEASON, output_path, write_tables
 
 NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
@@ -250,9 +250,7 @@ def build(season: str = SEASON) -> dict:
 
 if __name__ == "__main__":
     tables = build()
-    for name, df in tables.items():
-        df.to_parquet(output_path(name), index=False)
-        print(f"{name}: {len(df)} rows -> {output_path(name)}")
+    write_tables(tables)
 
     # Players who have played but didn't match a Basketball-Reference name: these
     # need a manual fix (accents, nicknames, suffixes).

@@ -37,7 +37,7 @@ Run after mentions.py:
 import pandas as pd
 
 from underrated.pipeline import sentiment_step
-from underrated.settings import SENTIMENT_CONTEXT_CHARS, output_path
+from underrated.settings import SENTIMENT_CONTEXT_CHARS, output_path, write_tables
 
 LABELS = {"p_neg": "negative", "p_neu": "neutral", "p_pos": "positive"}
 
@@ -149,9 +149,7 @@ def build() -> dict:
 
 if __name__ == "__main__":
     tables = build()
-    for name, df in tables.items():
-        df.to_parquet(output_path(name), index=False)
-        print(f"{name}: {len(df)} rows -> {output_path(name)}")
+    write_tables(tables)
 
     sentiment, per_player = tables["sentiment"], tables["player_sentiment"]
     print("\nlabels:", sentiment["label"].value_counts().to_dict())

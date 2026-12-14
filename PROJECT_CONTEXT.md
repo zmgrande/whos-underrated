@@ -223,6 +223,14 @@ This gives a measured reason for choosing the HF model, keeps a course API techn
 
 Same design as assignment 06: **extract steps** call the network and cache raw responses; **transform steps** turn cached JSON into DataFrames and never touch the network. `run.py` runs every step in order. It is safe to re-run: anything already cached or scored is skipped.
 
+**`run.py` (built):**
+- Calls each script's `build()` and saves its tables with `settings.write_tables`. The scripts still run on their own too.
+- Meant to run about once a day. Missed days are caught up automatically.
+- Checks inputs before a subset of steps ("run the `threads` step first").
+- Stops at the first failing step, exit code 1, so later steps never run on stale tables.
+- Ctrl+C during `threads` keeps the finished nights.
+- Fully cached run of Dec 2–3: 6 s end to end.
+
 Each game moves through:
 
 ```
@@ -315,7 +323,8 @@ code/
                        player_sentiment counts and score-weighted distribution
   analysis.py          transforms: eligibility, z-scores, polyfit residuals, verdicts,
                        attention, player_daily -> player_summary, player_daily
-  run.py               end-to-end run (the Video 1 demo); not yet wired to the scripts
+  run.py               end-to-end run (the Video 1 demo): players -> threads -> mentions ->
+                       sentiment -> analysis; --steps subset, --start/--end for threads
   dashboard.py         Streamlit app
 experiments/           early attempts and notebooks (development history)
 data/                  hand-made inputs: team_aliases.csv, nicknames.csv, labels.csv

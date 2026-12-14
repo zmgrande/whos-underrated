@@ -147,3 +147,10 @@ def output_path(table: str) -> str:
     """Where a pipeline table is saved: output/<table>.parquet."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     return os.path.join(OUTPUT_DIR, f"{table}.parquet")
+
+
+def write_tables(tables: dict) -> None:
+    """Save each {name: DataFrame} to output/<name>.parquet and say so."""
+    for name, df in tables.items():
+        df.to_parquet(output_path(name), index=False)
+        print(f"  {name}: {len(df)} rows -> output/{name}.parquet")

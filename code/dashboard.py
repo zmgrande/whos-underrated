@@ -35,9 +35,7 @@ missing = [t for t in ("player_summary", "player_daily")
            if not os.path.exists(output_path(t))]
 if missing:
     st.info("No pipeline output yet. Run the pipeline first:\n\n"
-            "```\npython code/teams_players.py\npython code/games_threads.py\n"
-            "python code/mentions.py\npython code/sentiment.py\n"
-            "python code/analysis.py\n```")
+            "```\npython code/run.py\n```")
     st.stop()
 
 summary, daily = load("player_summary"), load("player_daily")

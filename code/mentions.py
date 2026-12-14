@@ -62,6 +62,7 @@ from underrated.settings import (
     LEAGUE_WORD_NAMES,
     NICKNAMES_FILE,
     output_path,
+    write_tables,
 )
 
 NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
@@ -357,9 +358,7 @@ def build() -> dict:
 
 if __name__ == "__main__":
     tables = build()
-    for name, df in tables.items():
-        df.to_parquet(output_path(name), index=False)
-        print(f"{name}: {len(df)} rows -> {output_path(name)}")
+    write_tables(tables)
 
     comments = pd.read_parquet(output_path("comments"))
     mentions, sample = tables["mentions"], tables["comment_sample"]

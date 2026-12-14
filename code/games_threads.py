@@ -42,6 +42,7 @@ from underrated.settings import (
     SEASON,
     TEAM_ALIASES_FILE,
     output_path,
+    write_tables,
 )
 
 PGT_FLAIR = "Post Game Thread"
@@ -329,9 +330,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     tables = build(args.start, args.end)
-    for name, df in tables.items():
-        df.to_parquet(output_path(name), index=False)
-        print(f"{name}: {len(df)} rows -> {output_path(name)}")
+    write_tables(tables)
 
     threads = tables["threads"]
     counts = tables["comments"].groupby("post_id").size()

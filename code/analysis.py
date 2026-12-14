@@ -48,6 +48,7 @@ from underrated.settings import (
     SENTIMENT_METRIC,
     VERDICT_CUTOFF,
     output_path,
+    write_tables,
 )
 
 VALUE_COLUMNS = ["minutes", "per", "ws", "vorp", "net_rating", "total_value"]
@@ -191,9 +192,7 @@ def build() -> dict:
 
 if __name__ == "__main__":
     tables = build()
-    for name, df in tables.items():
-        df.to_parquet(output_path(name), index=False)
-        print(f"{name}: {len(df)} rows -> {output_path(name)}")
+    write_tables(tables)
 
     summary = tables["player_summary"]
     print(f"\n{len(summary)} eligible players (>= {MIN_MENTIONS} mentions); "
