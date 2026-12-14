@@ -58,6 +58,41 @@ LLM_MODEL = "gpt-6-luna"
 LLM_REASONING_EFFORT = "low"
 PROMPT_VERSION = "v1"
 
+# --- Mention detection ------------------------------------------------------------
+# Named-entity recognition (Hugging Face, run locally): finds people in text. The
+# cased model is precise ("Love this team" is not a person, "Kevin Love" is) but
+# misses lowercase names, so it backs up alias matching rather than replacing it.
+NER_MODEL = "dslim/bert-base-NER"
+NER_MODEL_REVISION = "d1a3e8f13f8c3566299d95fcfc9a8d2382a9affc"
+NER_LABEL = "ner"           # short name for cache files (model names contain "/")
+NER_BATCH_SIZE = 32
+NER_MAX_CHARS = 1500        # BERT reads at most 512 tokens; long rants get cut here
+
+# Player names that are also everyday words. They only count as a mention where
+# the NER model says that spot in the comment is a person.
+COMMON_WORD_NAMES = {
+    "ball", "banks", "battle", "bridges", "brown", "buddy", "cash", "chance",
+    "fall", "grant", "green", "hart", "holiday", "house", "jay", "king", "little",
+    "love", "max", "miles", "porter", "post", "price", "rose", "sharpe", "smart",
+    "strong", "walker", "wells", "white", "will", "wood", "young",
+}
+# Same rule, but only for players outside the thread's game. Inside his own
+# game thread "Ware" or "Castle" is nearly always the player (and the NER
+# model often misses them); in another team's thread they're usually words.
+LEAGUE_WORD_NAMES = {
+    "bane", "brooks", "cain", "castle", "coward", "dick", "fears", "fox", "gill",
+    "grimes", "hall", "hardy", "huff", "hunter", "monk", "moody", "nickel",
+    "peat", "potter", "prince", "prosper", "queen", "reed", "sharp", "sims",
+    "small", "swain", "tate", "topic", "ware", "wolf",
+}
+# Surnames that on r/nba usually mean someone else: a retired player (Scottie
+# Pippen, Dwyane Wade), a coach (Taylor Jenkins), a podcaster (Bill Simmons).
+# They only match the current player inside his own game threads; elsewhere
+# the full name is needed. Last names that are also some player's first name
+# ("Jordan", "Thomas") are left out of off-game matching automatically.
+LEAGUE_SKIP_NAMES = {"jenkins", "pippen", "simmons", "wade"}
+FUZZY_NAME_CUTOFF = 0.85    # how close a misspelled name must be (difflib ratio)
+
 # --- Sentiment models (Hugging Face, run locally) ---------------------------------
 SENTIMENT_MODEL = "yangheng/deberta-v3-base-absa-v1.1"
 IRONY_MODEL = "cardiffnlp/twitter-roberta-base-irony"

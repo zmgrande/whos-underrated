@@ -122,9 +122,28 @@ The PGT body (`selftext`) also contains both teams' box scores (players, minutes
 
 ## Mention detection
 
-- Match each comment against **only the players in that game's box score**, using last names, full names, and `data/nicknames.csv` (SGA, Joker, Bron, Ant, Wemby, ...). This removes most ambiguity ("Jalen" is usually only one player in a given game).
-- Fixed league-wide nickname tables go stale: the example thread's title credits "AD" to **Washington**. Always resolve to NBA player IDs via the game roster.
-- Known misses: pronouns ("he") and unlisted nicknames. Report these in the gap analysis.
+Built in `code/mentions.py`. Outputs: `mentions`, `comment_sample` and `unlinked_names`.
+
+- **Scope (DECIDED, two tiers):** every player in the league counts, so negativity about Tatum in a Pistons–Knicks thread is recorded. Each mention has an **`in_game`** flag, so analysis can keep, drop or down-weight off-game talk, which leans toward stars and comparisons.
+  - **In-game tier** (current rosters of the thread's two teams, from `players.team_id`): full name, last name, **first name** (first names are about a quarter of missed mentions: Luka, Bones, Scoot, Ayo) and nicknames. An alias two of them share is dropped. No per-game box-score step; current rosters also include injured players, whom fans discuss.
+  - **League tier** (everyone else): full name, nicknames, and a last name only if no other player has it **and** it isn't any player's first name ("Tatum" yes; "Williams" ×10, "Jordan" no). No first names. `LEAGUE_SKIP_NAMES` (jenkins, simmons, pippen, wade) needs the full name off-game, because those usually mean a coach, Bill Simmons or a retired player. Word-like surnames in `LEAGUE_WORD_NAMES` (castle, ware, fears, small, topic…) need NER to mark a person, but only off-game.
+  - If both tiers want an alias, the in-game player gets it ("Brown" in a Celtics game is Jaylen Brown).
+- **Aliases** are built in mentions.py itself, not taken from `players.aliases`:
+  - each also without periods ("PJ") and suffixes ("Jr.")
+  - nicknames from `data/nicknames.csv`, **optional**. Re-run mentions.py after adding some.
+  - Auto aliases under 3 letters are skipped. Two-letter all-caps nicknames ("AD", "OG") match case-sensitively.
+- **Normalizing:** text and names are lowercased, accents removed ("Jokić" → "jokic"), curly apostrophes straightened, and hyphens turned into spaces. This is done **one character for one character**, so a match's position is the same in the original text and the name can be cut out exactly as written (`matched_text`, the target for the sentiment model).
+- **Hugging Face NER (DECIDED):** `dslim/bert-base-NER` (cased, revision pinned), `aggregation_strategy="first"`, cached per thread in `cache/ner/`. Tested on our comments:
+  - It's precise ("Love this team" → not a person, "Kevin Love" → person) and finds unknown nicknames (Wemby, Ant, Joker).
+  - It **misses every lowercase name** ("maxey cooked"), labels "SGA" as an organization, and can't say *which* player a name means. The uncased variant catches lowercase names but calls "Love this team" a person.
+  - So NER **backs up** alias matching rather than replacing it:
+    1. Common-word names (`COMMON_WORD_NAMES`: love, young, ball, fall, will, max, …) count only where NER marks a person.
+    2. Person spans no alias matched are linked to an **in-game** player by difflib (≥0.85 similarity, ≥5 letters): Embid, Brazille, De Silva, Gianni's. Not off-game: league-wide near-misses were usually someone else ("Cam Johnson" → AJ Johnson, coach Mike Brown → Mikel Brown Jr.).
+    3. When NER sees a longer name than the alias inside it ("Miles Turner" vs McBride's first name "Miles"), the whole name wins if it points to someone else. An off-game surname inside a longer name that isn't that player ("Bill Simmons", "Jeff Peterson", "Mike Tyson") is dropped, unless the longer name is a near-miss of the player's own ("Jason Tatum").
+    4. Everything else goes to `unlinked_names`, the nickname to-do list.
+- **First results (14 games, 2,396 comments):** 33% of comments name a player (25% with full and last names only). 1,152 mentions; 72% of naming comments name one player, 20% two. The top unlinked names are Wemby, Ant, Hali, Joker, AJ and TJ (nicknames); Finch, Adelman and Malone (coaches); and Giannis, Brunson and Luka (other teams).
+  - With the league tier: 35% of comments, 1,247 mentions (1,151 in-game, 96 off-game). Top off-game names are Brunson 10, Maxey 7, Harden 4, Curry 4 and Jokić 3. Off-game first-name references (Giannis, Luka, Cade) need nicknames.csv entries.
+- Known misses: pronouns ("he") and nicknames not yet in the CSV. Report these in the gap analysis.
 - **Comment sample (DECIDED):** fetch and cache the *whole* tree (still one call), then per thread keep the **top `COMMENTS_PER_GAME` = 50 comments that name a player, ranked by `abs(score)`** (`games_threads.top_comments`).
   - Filter first, then rank, so every game contributes the same number of comments.
   - `abs(score)` keeps heavily downvoted takes too. Ranking by raw score would favour agreeable (usually positive) comments and push sentiment upward.
@@ -212,6 +231,7 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `cache/nba/...`
   - `cache/bbref/advanced_<year>_<date>.html`
   - `cache/portal/...`
+- **NER output: `cache/ner/<post_id>_ner_<revision[:7]>.parquet`, one file per thread** (`pipeline.ner_step`). The same pattern as sentiment below, already in use.
 - **Model output: `cache/sentiment/<post_id>_<model_label>_<revision>.parquet`, one file per thread.**
   - Scoring is the hours-long step, so it can't be redone on every rebuild. The sentiment step scores only threads that have no file yet. The transform step just combines the existing files with `pd.concat`.
   - Parquet files can't be appended to. One file per thread is what lets new threads be added without rewriting old ones.
@@ -223,7 +243,9 @@ SCHEDULED → THREAD_FOUND → MATURE (≥36h after thread) → COMMENTS_FETCHED
   - `threads` — game_id, post_id, title, num_comments, discovered_at
   - `comments` — comment_id, post_id, parent_id, depth, body, score, created_utc (no author)
   - `rosters` — game_id, player_id, team_id, minutes
-  - `mentions` — comment_id, player_id, matched_text
+  - `mentions` — comment_id, post_id, player_id, matched_text, start, end, method (alias/ner), in_game
+  - `comment_sample` — comments columns + n_players; the top 50 per thread that name a player, by abs(score)
+  - `unlinked_names` — name, comments (people NER found that no roster name matches)
   - `sentiment` — comment_id, player_id, p_neg, p_neu, p_pos, distribution (P(pos) − P(neg)), sarcastic, model, revision
   - `player_season_value` — player_id, season, snapshot_date, games, minutes, per, ws, vorp, net_rating
   - `players` — player_id (NBA), bbref_id, name, current team
@@ -250,7 +272,7 @@ code/
     settings.py        paths, URLs, model names, key loader, cache_path()
     apicalls.py        one function per external endpoint; no loops, no caching
     pipeline.py        cached extract steps only (check cache → call apicalls → save raw)
-    mentions.py        roster-scoped player mention detection
+    models.py          one function per local HF model (NER now, sentiment next); no caching
     sentiment.py       HF model scoring (+ portal baselines for evaluation)
     values.py          BBRef + nba_api value metrics, player ID crosswalk
     analysis.py        aggregation, shrinkage, residuals
@@ -259,6 +281,8 @@ code/
                        team records (overlaps the planned values.py; may move into the package)
   games_threads.py     transforms: games, post-game thread matching, comment flattening,
                        top_comments sampling; `--start/--end` ET dates
+  mentions.py          transforms: aliases, normalizing, NER-backed mention matching,
+                       comment_sample (top 50 by abs(score)), unlinked_names
   run.py               end-to-end run (the Video 1 demo); not yet wired to either script
   dashboard.py         Streamlit app
   explore.py           step-by-step debugging script

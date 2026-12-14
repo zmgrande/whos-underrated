@@ -17,6 +17,7 @@ re-running on the same day is free, and the next day fetches a fresh snapshot.
     nba_api           ─game_log_step────────▶ raw JSON ─▶ games (date, teams, score)
     Arctic Shift      ─posts_step(date)─────▶ raw JSON ─▶ that night's r/nba posts
     Arctic Shift      ─tree_step(post_id)───▶ raw JSON ─▶ one thread's comments
+    NER model (local) ─ner_step(post_id)────▶ Parquet  ─▶ people named in comments
 
 Reddit data is only cached once it is mature: Arctic Shift shows score and
 num_comments as 0/1 until it refreshes a post ~36h later, and a cached immature
@@ -29,10 +30,14 @@ import os
 import time
 from datetime import date, datetime, timedelta, timezone
 
-from . import apicalls
+import pandas as pd
+
+from . import apicalls, models
 from .settings import (
     ARCTIC_PAGE_SIZE,
     MATURITY_HOURS,
+    NER_LABEL,
+    NER_MODEL_REVISION,
     THREAD_WINDOW_HOURS,
     THREAD_WINDOW_START_HOUR_UTC,
     cache_path,
@@ -62,6 +67,15 @@ def cached_text(cache_file: str, fetch) -> str:
     with open(cache_file, "w", encoding="utf-8") as fh:
         fh.write(text)
     return text
+
+
+def cached_parquet(cache_file: str, compute) -> pd.DataFrame:
+    """Same as cached_json, for a DataFrame of model output."""
+    if os.path.exists(cache_file):
+        return pd.read_parquet(cache_file)
+    df = compute()
+    df.to_parquet(cache_file, index=False)
+    return df
 
 
 def today() -> str:
@@ -163,3 +177,29 @@ def tree_step(post_id: str) -> dict:
         cache_path("arctic", f"tree_{post_id}.json"),
         lambda: apicalls.arctic_comment_tree(post_id),
     )
+
+
+NER_COLUMNS = ["comment_id", "label", "start", "end", "confidence"]
+
+
+def ner_step(post_id: str, comments: pd.DataFrame) -> pd.DataFrame:
+    """Named entities in one thread's comments, one row per entity, cached per
+    thread as cache/ner/<post_id>_ner_<revision>.parquet.
+
+    Running the model is the slow part, so it happens once per thread; changing
+    aliases or nicknames later only re-runs the cheap matching. The file name
+    carries the model revision, so a different model version never reuses it.
+    `comments` must hold that thread's comment_id and body columns.
+    """
+    def compute() -> pd.DataFrame:
+        texts = comments[comments["body"].str.strip() != ""]
+        tagged = models.tag_entities(list(texts["body"])) if len(texts) else []
+        rows = [
+            {"comment_id": comment_id, **entity}
+            for comment_id, entities in zip(texts["comment_id"], tagged)
+            for entity in entities
+        ]
+        return pd.DataFrame(rows, columns=NER_COLUMNS)
+
+    file_name = f"{post_id}_{NER_LABEL}_{NER_MODEL_REVISION[:7]}.parquet"
+    return cached_parquet(cache_path("ner", file_name), compute)
