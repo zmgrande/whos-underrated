@@ -137,7 +137,6 @@ for row in comments.itertuples():
         found_players |= alias_to_ids[alias]
         matched_words |= set(alias.split())
         matched_alias_counts[alias] += 1
-        # Was it written in lowercase? Then it may be an ordinary word ("white").
         matched_alias_lower[alias] += row.text[m.start()].islower()
     players_per_comment.append(len(found_players))
     comments_with_match += bool(found_players)

@@ -1,8 +1,3 @@
 # experiments/
 
-Early attempts, quick scripts and notebooks: the development history the rubric
-asks for (A3). Code here is allowed to be messy. When something works, the
-clean version moves into `code/underrated/`.
-
-Name files by order so the history reads top to bottom, e.g.
-`01_arctic_titles.py`, `02_comment_tree.py`, `03_absa_first_try.py`.
+02_unmatched_names.py -> test of names across pulled post-game threads to see common names that go unmatched (usually nicknames, coaches, famous icons ala Bill Simmons). Data is stored in cache/experiments/unmatched_names.csv. Run through experiments/02_unmatched_names.py.
