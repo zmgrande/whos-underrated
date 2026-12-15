@@ -1,6 +1,6 @@
 # Who's Underrated?
 
-Who's Underrated looks at how r/nba talks about players compared to how good they actually are. It pulls comments from post-game threads, finds which players each comment is talking about, and scores whether the comment is positive, negative, or neutral toward that player. Then it compares that sentiment to each player's value (z-scored across PER, Win Shares, and VORP), and the players with the biggest gap between the two are the underrated and overrated ones.
+Who's Underrated looks at how r/nba talks about players compared to how good they actually are. It pulls comments from post-game threads, finds which players each comment is talking about, and scores whether the comment is positive, negative, or neutral toward that player. Then it compares that sentiment to each player's value (z-scored across PER, Win Shares, and VORP).
 
 ## How to run
 
